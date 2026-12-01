@@ -1,7 +1,7 @@
 //! Differential tests: the block reader against the byte-by-byte framer it
 //! replaced, over generated inputs, reader capacities and block sizes.
 
-use super::Records;
+use super::{Records, matches_byte};
 use std::io::{self, BufRead, BufReader, Cursor, Read};
 
 fn is_ws(b: u8) -> bool {
@@ -269,6 +269,9 @@ const FRAGMENTS: &[&str] = &[
     "x",
     "{\"a\":1]",
     "[}",
+    "{\"long\":\"aaaa}]]]]bbbb[[[[cccc\",\"x\":[[[[1]]]],\"y\":{\"z\":\"}}}}}}}}\"}}",
+    "[\"0123456789abcdef\",[\"\\\"]]]]]]]]\",\"\\\\\"],{\"k\":[{},[],{}]}]",
+    "{\"a\":{\"b\":{\"c\":{\"d\":[\"\",\"\",\"\",\"\"]}}}}{\"next\":1}",
     "\u{e9}t\u{e9}",
     "{\"u\":\"\u{65e5}\u{672c}\"}",
 ];
@@ -396,4 +399,28 @@ fn whitespace_and_oversized_records_stay_bounded() {
     assert!(records.next_record().is_err());
     assert!(records.block.len() <= 101);
     assert!(long.len() - records.reader.data.len() <= 101 + 1024);
+}
+
+#[test]
+fn byte_matches_are_exact_in_every_lane() {
+    for byte in 0..=255u8 {
+        for other in [
+            0u8,
+            0x7f,
+            0x80,
+            0xff,
+            byte ^ 1,
+            byte ^ 0x80,
+            byte.wrapping_add(1),
+        ] {
+            for lane in 0..8 {
+                let mut word = [other; 8];
+                word[lane] = byte;
+                let expected = (0..8).fold(0u64, |mask, i| {
+                    mask | (u64::from(word[i] == byte) << (8 * i + 7))
+                });
+                assert_eq!(matches_byte(u64::from_le_bytes(word), byte), expected);
+            }
+        }
+    }
 }

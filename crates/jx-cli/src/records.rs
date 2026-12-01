@@ -20,6 +20,16 @@ fn is_delimiter(byte: u8) -> bool {
     is_ws(byte) || matches!(byte, b'{' | b'[' | b'"' | b'}' | b']' | b',' | b':')
 }
 
+const LOW_BITS: u64 = 0x0101_0101_0101_0101;
+
+/// The high bit of each byte of `word` that equals `byte`, without carries
+/// between bytes.
+fn matches_byte(word: u64, byte: u8) -> u64 {
+    const LOW7: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    let x = word ^ (LOW_BITS * u64::from(byte));
+    !(((x & LOW7) + LOW7) | x | LOW7)
+}
+
 /// Resumable scan state of the record that starts at `Records::pos`.
 #[derive(Default)]
 struct Scan {
@@ -34,50 +44,80 @@ impl Scan {
     /// Advance over `record` (the record's bytes available so far) and return
     /// the record's length once its last byte is present.
     fn container(&mut self, record: &[u8]) -> Option<usize> {
-        loop {
-            if self.escaped {
-                if self.offset == record.len() {
-                    return None;
-                }
-                self.offset += 1;
-                self.escaped = false;
-            }
-            let rest = &record[self.offset..];
-            if self.in_string {
-                let Some(at) = rest.iter().position(|&b| matches!(b, b'"' | b'\\')) else {
-                    self.offset = record.len();
-                    return None;
-                };
-                self.offset += at + 1;
-                if rest[at] == b'\\' {
-                    self.escaped = true;
-                } else {
-                    self.in_string = false;
-                    if self.depth == 0 {
+        while let Some(word) = record.get(self.offset..self.offset + 8) {
+            let word: [u8; 8] = word.try_into().expect("eight bytes");
+            if !self.skip_word(u64::from_le_bytes(word)) {
+                for (i, &byte) in word.iter().enumerate() {
+                    if self.step(byte) {
+                        self.offset += i + 1;
                         return Some(self.offset);
                     }
                 }
-            } else {
-                let Some(at) = rest
-                    .iter()
-                    .position(|&b| matches!(b, b'"' | b'{' | b'[' | b'}' | b']'))
-                else {
-                    self.offset = record.len();
-                    return None;
-                };
-                self.offset += at + 1;
-                match rest[at] {
-                    b'"' => self.in_string = true,
-                    b'{' | b'[' => self.depth += 1,
-                    _ => {
-                        self.depth -= 1;
-                        if self.depth == 0 {
-                            return Some(self.offset);
-                        }
-                    }
-                }
+            }
+            self.offset += 8;
+        }
+        while let Some(&byte) = record.get(self.offset) {
+            self.offset += 1;
+            if self.step(byte) {
+                return Some(self.offset);
             }
         }
+        None
+    }
+
+    /// Advance the state over one byte; `true` when it ends the record.
+    fn step(&mut self, byte: u8) -> bool {
+        if self.in_string {
+            if self.escaped {
+                self.escaped = false;
+            } else if byte == b'\\' {
+                self.escaped = true;
+            } else if byte == b'"' {
+                self.in_string = false;
+                return self.depth == 0;
+            }
+            return false;
+        }
+        match byte {
+            b'"' => self.in_string = true,
+            b'{' | b'[' => self.depth += 1,
+            b'}' | b']' => {
+                self.depth -= 1;
+                return self.depth == 0;
+            }
+            _ => {}
+        }
+        false
+    }
+
+    /// Advance over eight bytes at once when they hold no backslash and
+    /// cannot end the record: string state follows the parity of quotes,
+    /// and brackets outside strings change the depth. Returns `false` to
+    /// leave the word to `step`.
+    fn skip_word(&mut self, word: u64) -> bool {
+        if self.escaped || matches_byte(word, b'\\') != 0 {
+            return false;
+        }
+        // Bit 8*i is set when byte i is a quote; a prefix XOR makes it the
+        // string state after byte i.
+        let mut inside = matches_byte(word, b'"') >> 7;
+        inside ^= inside << 8;
+        inside ^= inside << 16;
+        inside ^= inside << 32;
+        if self.in_string {
+            inside ^= LOW_BITS;
+        }
+        let outside = !inside & LOW_BITS;
+        // Setting bit 5 maps `[` to `{` and `]` to `}` and no other byte to either.
+        let folded = word | (LOW_BITS * 0x20);
+        let opens = (matches_byte(folded, b'{') >> 7 & outside).count_ones() as usize;
+        let closes = (matches_byte(folded, b'}') >> 7 & outside).count_ones() as usize;
+        if closes >= self.depth {
+            return false;
+        }
+        self.depth = self.depth + opens - closes;
+        self.in_string = inside >> 56 != 0;
+        true
     }
 
     /// A scalar (number, literal or unexpected token) ends before the next
