@@ -1,10 +1,11 @@
 #![forbid(unsafe_code)]
 mod args;
+mod records;
 mod stream;
 
 use std::{
     fs::{self, File},
-    io::{self, BufReader, BufWriter, Write},
+    io::{self, BufWriter, Write},
     process::ExitCode,
 };
 
@@ -96,8 +97,7 @@ fn run(args: args::Args, expression: &jx::Expression) -> io::Result<()> {
         return result.and(flushed);
     }
 
-    let stdin = io::stdin();
-    let mut stdin = BufReader::with_capacity(IO_BUFFER_BYTES, stdin.lock());
+    let mut stdin = io::stdin().lock();
     let files = if args.files.is_empty() {
         vec!["-".into()]
     } else {
@@ -107,29 +107,14 @@ fn run(args: args::Args, expression: &jx::Expression) -> io::Result<()> {
     if args.slurp {
         let mut slurped = Vec::new();
         slurped.push(b'[');
-        let mut scratch = Vec::new();
         let mut count = 0usize;
         let read_result = files.into_iter().try_for_each(|path| {
             let name = path.display().to_string();
             let step = if path.as_os_str() == "-" {
-                stream::slurp_reader(
-                    &mut stdin,
-                    &mut slurped,
-                    &mut scratch,
-                    &mut count,
-                    &config,
-                    &name,
-                )
+                stream::slurp_reader(&mut stdin, &mut slurped, &mut count, &config, &name)
             } else {
                 File::open(&path).and_then(|file| {
-                    stream::slurp_reader(
-                        BufReader::with_capacity(IO_BUFFER_BYTES, file),
-                        &mut slurped,
-                        &mut scratch,
-                        &mut count,
-                        &config,
-                        &name,
-                    )
+                    stream::slurp_reader(file, &mut slurped, &mut count, &config, &name)
                 })
             };
             step.map_err(|error| io::Error::new(error.kind(), format!("{name}: {error}")))
@@ -167,14 +152,7 @@ fn run(args: args::Args, expression: &jx::Expression) -> io::Result<()> {
             )
         } else {
             File::open(&path).and_then(|file| {
-                stream::run(
-                    BufReader::with_capacity(IO_BUFFER_BYTES, file),
-                    &mut output,
-                    expression,
-                    &mut buffer,
-                    &config,
-                    &name,
-                )
+                stream::run(file, &mut output, expression, &mut buffer, &config, &name)
             })
         };
         process.map_err(|error| io::Error::new(error.kind(), format!("{name}: {error}")))

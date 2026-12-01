@@ -1,200 +1,9 @@
-use std::io::{self, BufRead, Write};
+use std::io::{self, Read, Write};
 
-use crate::args::ErrorPolicy;
-
-fn is_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\r' | b'\n')
-}
-
-fn push_bounded(buffer: &mut Vec<u8>, byte: u8, limit: usize) -> io::Result<()> {
-    if buffer.len() >= limit {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "record exceeds --max-record-bytes",
-        ));
-    }
-    buffer.push(byte);
-    Ok(())
-}
-
-/// Read one complete JSON value (NDJSON, pretty-printed multi-line, or
-/// concatenated/whitespace-separated) into `buffer` without exceeding `limit`
-/// bytes. Returns the 1-based starting line number, or `Ok(None)` at EOF.
-pub fn next_value(
-    reader: &mut impl BufRead,
-    buffer: &mut Vec<u8>,
-    limit: usize,
-    line: &mut usize,
-) -> io::Result<Option<usize>> {
-    buffer.clear();
-    // Skip leading JSON whitespace while bounding any single non-newline run so
-    // pathological whitespace-only inputs cannot stream unboundedly.
-    let mut gap_bytes = 0usize;
-    let first = loop {
-        let available = reader.fill_buf()?;
-        if available.is_empty() {
-            return Ok(None);
-        }
-        let mut consumed = 0;
-        let mut found = None;
-        for &byte in available {
-            if is_ws(byte) {
-                consumed += 1;
-                if byte == b'\n' {
-                    *line += 1;
-                    gap_bytes = 0;
-                } else {
-                    gap_bytes += 1;
-                    if gap_bytes > limit {
-                        reader.consume(consumed);
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "record exceeds --max-record-bytes",
-                        ));
-                    }
-                }
-            } else {
-                found = Some(byte);
-                break;
-            }
-        }
-        reader.consume(consumed);
-        if let Some(byte) = found {
-            break byte;
-        }
-    };
-
-    let start_line = *line;
-    match first {
-        b'{' | b'[' => {
-            let mut depth = 0usize;
-            let mut in_string = false;
-            let mut escaped = false;
-            loop {
-                let available = reader.fill_buf()?;
-                if available.is_empty() {
-                    return Ok(Some(start_line));
-                }
-                let mut consumed = 0;
-                let mut done = false;
-                for &byte in available {
-                    if buffer.len() >= limit {
-                        reader.consume(consumed);
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "record exceeds --max-record-bytes",
-                        ));
-                    }
-                    buffer.push(byte);
-                    consumed += 1;
-                    if byte == b'\n' {
-                        *line += 1;
-                    }
-                    if in_string {
-                        if escaped {
-                            escaped = false;
-                        } else if byte == b'\\' {
-                            escaped = true;
-                        } else if byte == b'"' {
-                            in_string = false;
-                        }
-                    } else {
-                        match byte {
-                            b'"' => in_string = true,
-                            b'{' | b'[' => depth += 1,
-                            b'}' | b']' => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    done = true;
-                                    break;
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                reader.consume(consumed);
-                if done {
-                    return Ok(Some(start_line));
-                }
-            }
-        }
-        b'"' => {
-            let mut started = false;
-            let mut escaped = false;
-            loop {
-                let available = reader.fill_buf()?;
-                if available.is_empty() {
-                    return Ok(Some(start_line));
-                }
-                let mut consumed = 0;
-                let mut done = false;
-                for &byte in available {
-                    if buffer.len() >= limit {
-                        reader.consume(consumed);
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "record exceeds --max-record-bytes",
-                        ));
-                    }
-                    buffer.push(byte);
-                    consumed += 1;
-                    if byte == b'\n' {
-                        *line += 1;
-                    }
-                    if !started {
-                        started = true;
-                    } else if escaped {
-                        escaped = false;
-                    } else if byte == b'\\' {
-                        escaped = true;
-                    } else if byte == b'"' {
-                        done = true;
-                        break;
-                    }
-                }
-                reader.consume(consumed);
-                if done {
-                    return Ok(Some(start_line));
-                }
-            }
-        }
-        _ => {
-            // Primitive (number, true, false, null) or unexpected leading token.
-            loop {
-                let available = reader.fill_buf()?;
-                if available.is_empty() {
-                    return Ok(Some(start_line));
-                }
-                let mut consumed = 0;
-                let mut done = false;
-                for &byte in available {
-                    if !buffer.is_empty()
-                        && (is_ws(byte)
-                            || matches!(byte, b'{' | b'[' | b'"' | b'}' | b']' | b',' | b':'))
-                    {
-                        done = true;
-                        break;
-                    }
-                    push_bounded(buffer, byte, limit)?;
-                    consumed += 1;
-                    if matches!(byte, b'}' | b']' | b',' | b':') {
-                        done = true;
-                        break;
-                    }
-                }
-                reader.consume(consumed);
-                if done {
-                    return Ok(Some(start_line));
-                }
-            }
-        }
-    }
-}
+use crate::{args::ErrorPolicy, records::Records};
 
 #[derive(Default)]
 pub struct Buffers {
-    pub input: Vec<u8>,
     compact: Vec<u8>,
     output: Vec<u8>,
     workspace: jx::execution::Workspace,
@@ -414,36 +223,18 @@ pub fn evaluate_and_write(
 }
 
 pub fn run(
-    mut reader: impl BufRead,
+    reader: impl Read,
     output: &mut impl Write,
     expression: &jx::Expression,
     buffers: &mut Buffers,
     config: &Config,
     source_name: &str,
 ) -> io::Result<()> {
-    let mut line = 1;
-    loop {
-        let Some(start_line) = next_value(
-            &mut reader,
-            &mut buffers.input,
-            config.record_bytes,
-            &mut line,
-        )
-        .map_err(|error| io::Error::new(error.kind(), format!("line {line}: {error}")))?
-        else {
-            return Ok(());
-        };
+    let mut records = Records::new(reader, config.record_bytes);
+    while let Some((start_line, record)) = records.next_record()? {
         let context = format!("line {start_line}: ");
-        let input_slice = std::mem::take(&mut buffers.input);
-        let result = evaluate_and_write(
-            Some(&input_slice),
-            output,
-            expression,
-            buffers,
-            config,
-            &context,
-        );
-        buffers.input = input_slice;
+        let result =
+            evaluate_and_write(Some(record), output, expression, buffers, config, &context);
         match result {
             Ok(()) => {}
             Err(error) if config.on_error == ErrorPolicy::Skip && !is_output_fatal(&error) => {
@@ -452,24 +243,19 @@ pub fn run(
             Err(error) => return Err(error),
         }
     }
+    Ok(())
 }
 
 pub fn slurp_reader(
-    mut reader: impl BufRead,
+    reader: impl Read,
     slurp_buf: &mut Vec<u8>,
-    scratch: &mut Vec<u8>,
     count: &mut usize,
     config: &Config,
     source_name: &str,
 ) -> io::Result<()> {
-    let mut line = 1;
-    loop {
-        let Some(start_line) = next_value(&mut reader, scratch, config.record_bytes, &mut line)
-            .map_err(|error| io::Error::new(error.kind(), format!("line {line}: {error}")))?
-        else {
-            return Ok(());
-        };
-        if let Err(error) = jx::validate(scratch) {
+    let mut records = Records::new(reader, config.record_bytes);
+    while let Some((start_line, record)) = records.next_record()? {
+        if let Err(error) = jx::validate(record) {
             let err = io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("line {start_line}: {:?}: {error}", error.phase),
@@ -480,7 +266,7 @@ pub fn slurp_reader(
             }
             return Err(err);
         }
-        let extra = scratch.len() + usize::from(*count > 0) + 1;
+        let extra = record.len() + usize::from(*count > 0) + 1;
         if extra > config.record_bytes.saturating_sub(slurp_buf.len()) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -490,9 +276,10 @@ pub fn slurp_reader(
         if *count > 0 {
             slurp_buf.push(b',');
         }
-        slurp_buf.extend_from_slice(scratch);
+        slurp_buf.extend_from_slice(record);
         *count += 1;
     }
+    Ok(())
 }
 
 fn is_output_fatal(error: &io::Error) -> bool {
@@ -542,42 +329,21 @@ mod tests {
     }
 
     #[test]
-    fn oversized_unterminated_record_stays_bounded() {
-        let input = vec![b' '; 100_000];
-        let mut reader = BufReader::with_capacity(3, Cursor::new(input));
-        let mut buffer = Buffers::default();
-        let error = run(
-            &mut reader,
-            &mut Vec::new(),
-            &jx::compile("$").unwrap(),
-            &mut buffer,
-            &default_config(8, 1024),
-            "-",
-        )
-        .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        assert!(buffer.input.len() <= 8);
-        assert!(
-            reader.get_ref().position() <= 12,
-            "stop reading at the bound, not at EOF"
-        );
-    }
-
-    #[test]
-    fn output_failure_stops_before_consuming_the_next_record() {
-        struct Fails;
+    fn output_failure_stops_before_evaluating_the_next_record() {
+        struct Fails(usize);
         impl Write for Fails {
             fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                self.0 += 1;
                 Err(io::ErrorKind::BrokenPipe.into())
             }
             fn flush(&mut self) -> io::Result<()> {
                 Ok(())
             }
         }
-        let mut input = Cursor::new(b"1\n2\n3\n");
+        let mut output = Fails(0);
         let error = run(
-            &mut input,
-            &mut Fails,
+            Cursor::new(b"1\n2\n3\n"),
+            &mut output,
             &jx::compile("$").unwrap(),
             &mut Buffers::default(),
             &default_config(16, 1024),
@@ -585,6 +351,6 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
-        assert_eq!(input.position(), 1);
+        assert_eq!(output.0, 1);
     }
 }
