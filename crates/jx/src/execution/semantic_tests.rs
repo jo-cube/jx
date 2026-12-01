@@ -1557,3 +1557,100 @@ fn conditional_read_only_calls_preserve_ports_and_writing_arms_invalidate_them()
         compare(&source, br#"{"flag":true,"a":{"x":4}}"#);
     }
 }
+
+// The diagnostic scan path is the oracle: captured filter rows must agree with
+// raw navigation, including errors and their offsets.
+fn compare_scan(p: &Program, source: &str, input: &[u8]) {
+    let expected =
+        crate::validate(input).and_then(|raw| p.evaluate_scan(raw).and_then(|v| v.collect_owned()));
+    for actual in [
+        p.evaluate_bytes(input).and_then(|v| v.collect_owned()),
+        crate::validate(input)
+            .and_then(|raw| p.evaluate_validated(raw).and_then(|v| v.collect_owned())),
+    ] {
+        assert_eq!(format!("{actual:?}"), format!("{expected:?}"), "{source}");
+    }
+}
+fn demanded(p: &Program) -> usize {
+    Acquisition::new([p]).demand_bytes() / std::mem::size_of::<acquisition::Span>()
+}
+
+#[test]
+fn root_filter_predicates_demand_fields_through_blocks() {
+    let lists = br#"{"black":{"a:x":true,"a:y":true,"b:x":true},"white":{"a:y":true}}"#;
+    let options = crate::CompileOptions::default()
+        .constant_binding("vars", crate::OwnedValue::from_json(lists).unwrap());
+    let inputs: [&[u8]; 9] = [
+        br#"{"tenant":"a","account":"x","n":1}"#,
+        br#"{"account":"y","tenant":"a"}"#,
+        br#"{"tenant":"b","account":"x","tenant":"a"}"#,
+        br#"{"tenant":"c","account":"x"}"#,
+        br#"{"tenant":{"a":1},"account":[1,2]}"#,
+        br#"{}"#,
+        br#"[{"tenant":"a","account":"x"},{"tenant":"a","account":"y"},{"tenant":"b"}]"#,
+        br#"[]"#,
+        br#""a:x""#,
+    ];
+    for (source, fields) in [
+        (
+            "$[($k := tenant & \":\" & account; $lookup($vars.black, $k) = true and $not($lookup($vars.white, $k) = true))]",
+            2,
+        ),
+        ("$[tenant = 'a']", 1),
+        ("$[($t := tenant; $t = 'a')].account", 2),
+        // Shadowing: the inner binding reads a different field than the outer one.
+        (
+            "$[($k := tenant; ($k := account; $k = 'x') and $k = 'a')]",
+            2,
+        ),
+        (
+            "($tenant := 'z'; $[($tenant := tenant; $tenant = 'a')] ~> $count())",
+            1,
+        ),
+        // `$` is the row and `$$` the root; they differ for an array input.
+        (
+            "$[($r := $$; $f := $; $f.tenant = 'a' and $type($r) = 'object')]",
+            1,
+        ),
+        ("$[($r := $$; $r.account = account)]", 1),
+        // A block variable escaping into a lambda stays correct.
+        (
+            "$[($k := tenant; $g := function($s){ $k & $s & account }; $g(':') = 'a:x')]",
+            2,
+        ),
+        ("($f := $[($k := tenant; true)]; $f.account)", 0),
+    ] {
+        let p = options.compile_program(source).unwrap();
+        assert!(demanded(&p) > fields, "{source}: {}", demanded(&p));
+        for input in inputs {
+            compare_scan(&p, source, input);
+        }
+    }
+}
+
+#[test]
+fn captured_filter_fields_keep_validation_and_error_order() {
+    for source in [
+        "$[($k := tenant & ':' & account; $k = 'a:x')]",
+        "$[($k := tenant + 1; $k > 0)]",
+        "$[$error(tenant)]",
+    ] {
+        let p = crate::CompileOptions::default()
+            .compile_program(source)
+            .unwrap();
+        assert!(demanded(&p) > 1, "{source}");
+        for input in [
+            br#"{"tenant":"a","account":tru}"#.as_slice(),
+            br#"{"tenant":"a","account":"x","z":[1,]}"#,
+            br#"{"tenant":"a","account":"x"} 1"#,
+            br#"{"tenant":"a\x01","account":"x"}"#,
+            br#"{"tenant":"a","account":"x"}"#,
+            br#"[{"tenant":"a"},{"tenant":1}]"#,
+        ] {
+            let expected = crate::validate(input)
+                .and_then(|raw| p.evaluate_scan(raw).and_then(|v| v.collect_owned()));
+            let actual = p.evaluate_bytes(input).and_then(|v| v.collect_owned());
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"), "{source}");
+        }
+    }
+}

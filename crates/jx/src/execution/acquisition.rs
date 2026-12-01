@@ -462,9 +462,17 @@ impl Demands {
                     self.collect(body, root.clone(), focus.clone(), &[], &ports)
                 }
                 Operation::Path(path) => {
-                    self.collect(&path.body, root.clone(), None, &[], &ports);
+                    // Rows are the source itself or its elements. An object
+                    // source's row demands are its own; an array source's
+                    // demands stay schema hints that its rows re-acquire.
+                    let rows = if self.local {
+                        None
+                    } else {
+                        ports[path.source].origin.clone()
+                    };
+                    self.collect(&path.body, root.clone(), rows.clone(), &[], &ports);
                     for p in &path.predicates {
-                        self.collect(p, root.clone(), None, &[], &ports);
+                        self.collect(p, root.clone(), rows.clone(), &[], &ports);
                     }
                     None
                 }
