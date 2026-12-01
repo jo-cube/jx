@@ -1,4 +1,7 @@
-use std::io::{self, Read, Write};
+use std::{
+    fmt,
+    io::{self, Read, Write},
+};
 
 use crate::{args::ErrorPolicy, records::Records};
 
@@ -7,6 +10,20 @@ pub struct Buffers {
     compact: Vec<u8>,
     output: Vec<u8>,
     workspace: jx::execution::Workspace,
+}
+
+/// Error-message prefix naming the input line a record starts on. It is
+/// formatted only when an error is reported.
+#[derive(Clone, Copy)]
+pub struct Context(pub Option<usize>);
+
+impl fmt::Display for Context {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(line) => write!(f, "line {line}: "),
+            None => Ok(()),
+        }
+    }
 }
 
 pub struct Config {
@@ -142,7 +159,7 @@ fn emit_value(
     output_buf: &mut Vec<u8>,
     output: &mut impl Write,
     config: &Config,
-    context: &str,
+    context: Context,
 ) -> io::Result<()> {
     output_buf.clear();
     let mut line_writer = Line {
@@ -192,7 +209,7 @@ pub fn evaluate_and_write(
     expression: &jx::Expression,
     buffers: &mut Buffers,
     config: &Config,
-    context: &str,
+    context: Context,
 ) -> io::Result<()> {
     let values = expression
         .evaluate_with_workspace(input, eval_options(config.work), &mut buffers.workspace)
@@ -232,9 +249,14 @@ pub fn run(
 ) -> io::Result<()> {
     let mut records = Records::new(reader, config.record_bytes);
     while let Some((start_line, record)) = records.next_record()? {
-        let context = format!("line {start_line}: ");
-        let result =
-            evaluate_and_write(Some(record), output, expression, buffers, config, &context);
+        let result = evaluate_and_write(
+            Some(record),
+            output,
+            expression,
+            buffers,
+            config,
+            Context(Some(start_line)),
+        );
         match result {
             Ok(()) => {}
             Err(error) if config.on_error == ErrorPolicy::Skip && !is_output_fatal(&error) => {

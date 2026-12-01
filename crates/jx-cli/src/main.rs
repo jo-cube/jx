@@ -91,8 +91,14 @@ fn run(args: args::Args, expression: &jx::Expression) -> io::Result<()> {
         on_error: args.on_error,
     };
     if args.null_input {
-        let result =
-            stream::evaluate_and_write(None, &mut output, expression, &mut buffer, &config, "");
+        let result = stream::evaluate_and_write(
+            None,
+            &mut output,
+            expression,
+            &mut buffer,
+            &config,
+            stream::Context(None),
+        );
         let flushed = output.flush();
         return result.and(flushed);
     }
@@ -133,7 +139,7 @@ fn run(args: args::Args, expression: &jx::Expression) -> io::Result<()> {
             expression,
             &mut buffer,
             &config,
-            "",
+            stream::Context(None),
         );
         let flushed = output.flush();
         return result.and(flushed);
