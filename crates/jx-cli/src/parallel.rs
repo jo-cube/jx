@@ -9,12 +9,26 @@ use std::{
     thread,
 };
 
-#[derive(Default)]
-struct Delivery {
-    output: Vec<u8>,
-    errors: Vec<String>,
-    status: Option<u8>,
-    error: Option<io::Error>,
+const CHUNK_BYTES: usize = 64 * 1024;
+enum Delivery {
+    Output(Vec<u8>),
+    Error(io::Error),
+    Done(Option<u8>, io::Result<()>),
+}
+struct Chunks(mpsc::SyncSender<Delivery>);
+
+impl Write for Chunks {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        // Large individual results must not bypass the delivery bound.
+        let len = bytes.len().min(CHUNK_BYTES);
+        self.0
+            .send(Delivery::Output(bytes[..len].to_vec()))
+            .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
+        Ok(len)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -60,26 +74,26 @@ pub fn run(
     let mut workers = Vec::new();
     let mut inputs = Vec::new();
     for _ in 0..threads {
-        let (tx, rx) = mpsc::sync_channel::<((usize, Vec<u8>), mpsc::Sender<Delivery>)>(1);
+        let (tx, rx) = mpsc::sync_channel::<((usize, Vec<u8>), mpsc::SyncSender<Delivery>)>(1);
         inputs.push(tx);
         let expression = expression.clone();
         let config = *config;
         workers.push(thread::spawn(move || {
             let mut buffers = Buffers::default();
             while let Ok((block, reply)) = rx.recv() {
-                let mut delivery = Delivery::default();
+                let mut output = io::BufWriter::with_capacity(CHUNK_BYTES, Chunks(reply.clone()));
                 buffers.last_status = None;
-                delivery.error = stream::run_records(
+                let result = stream::run_records(
                     Records::from_block(block, config.record_bytes),
-                    &mut delivery.output,
+                    &mut output,
                     &expression,
                     &mut buffers,
                     &config,
-                    |error| delivery.errors.push(error.to_string()),
-                )
-                .err();
-                delivery.status = buffers.last_status;
-                if reply.send(delivery).is_err() {
+                    |error| drop(reply.send(Delivery::Error(error))),
+                );
+                // Flush successful values even when evaluation later fails.
+                let done = Delivery::Done(buffers.last_status, result.and(output.flush()));
+                if reply.send(done).is_err() {
                     break;
                 }
             }
@@ -95,7 +109,7 @@ pub fn run(
             if matches!(block, Ok(None)) {
                 break;
             }
-            let (reply, result) = mpsc::channel();
+            let (reply, result) = mpsc::sync_channel(1);
             if ordered_tx.send(result).is_err() {
                 break;
             }
@@ -107,10 +121,7 @@ pub fn run(
                     worker = (worker + 1) % threads;
                 }
                 Err(error) => {
-                    let _ = reply.send(Delivery {
-                        error: Some(error),
-                        ..Default::default()
-                    });
+                    let _ = reply.send(Delivery::Done(None, Err(error)));
                     break;
                 }
                 Ok(None) => unreachable!(),
@@ -118,19 +129,22 @@ pub fn run(
         }
     });
     for result in ordered_rx {
-        let delivery = result
-            .recv()
-            .map_err(|_| io::Error::other("worker stopped"))?;
-        output.write_all(&delivery.output)?;
-        output.flush()?;
-        for error in delivery.errors {
-            eprintln!("jx: {source}: {error}");
-        }
-        if delivery.status.is_some() {
-            buffers.last_status = delivery.status;
-        }
-        if let Some(error) = delivery.error {
-            return Err(error);
+        loop {
+            let delivery = result
+                .recv()
+                .map_err(|_| io::Error::other("worker stopped"))?;
+            match delivery {
+                Delivery::Output(bytes) => {
+                    output.write_all(&bytes)?;
+                    output.flush()?;
+                }
+                Delivery::Error(error) => eprintln!("jx: {source}: {error}"),
+                Delivery::Done(status, result) => {
+                    buffers.last_status = status.or(buffers.last_status);
+                    result?;
+                    break;
+                }
+            }
         }
     }
     // An error drops the queues without waiting for a reader blocked on a pipe.
