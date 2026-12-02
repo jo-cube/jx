@@ -254,14 +254,14 @@ pub fn run(
     config: &Config,
     source_name: &str,
 ) -> io::Result<()> {
-    let mut records = Records::new(reader, config.record_bytes);
-    run_records(&mut records, output, expression, buffers, config, |error| {
+    let records = Records::new(reader, config.record_bytes);
+    run_records(records, output, expression, buffers, config, |error| {
         eprintln!("jx: {source_name}: {error}");
     })
 }
 
 pub fn run_records(
-    records: &mut Records<impl Read>,
+    mut records: Records<impl Read>,
     output: &mut impl Write,
     expression: &jx::Expression,
     buffers: &mut Buffers,

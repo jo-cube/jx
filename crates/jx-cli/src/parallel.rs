@@ -43,7 +43,7 @@ pub fn run(
                 break;
             }
             stream::run_records(
-                &mut Records::from_block(block, config.record_bytes),
+                Records::from_block(block, config.record_bytes),
                 output,
                 expression,
                 buffers,
@@ -70,7 +70,7 @@ pub fn run(
                 let mut delivery = Delivery::default();
                 buffers.last_status = None;
                 delivery.error = stream::run_records(
-                    &mut Records::from_block(block, config.record_bytes),
+                    Records::from_block(block, config.record_bytes),
                     &mut delivery.output,
                     &expression,
                     &mut buffers,
