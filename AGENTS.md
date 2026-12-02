@@ -17,7 +17,8 @@ latency. Typical records are 500 B–1 KiB; large inputs must remain viable. API
 - `crates/jx` owns language semantics; `jx-cli` owns NDJSON/I/O. Rust minimum/toolchain: **1.98.1**, edition 2024.
 - Preserve borrowed bytes, primitive values and streaming where semantics allow.
   Retain evaluated values when correctness needs lexical lifetime or construction.
-  No convenience input DOM, mandatory collection, worker pool or per-record cache.
+  No convenience input DOM, mandatory collection or per-record cache. The library
+  has no worker pool; the CLI may own one ordered worker pool.
 - Keep small cohesive files, explicit data flow and clear ownership. Before a new
   abstraction, identify its concrete semantic requirement or measured benefit.
 - Use the common semantic IR and acquisition planner for all execution. Physical
