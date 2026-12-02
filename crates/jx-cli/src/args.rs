@@ -23,11 +23,13 @@ Errors and limits:
       --max-record-bytes SIZE   Largest input value [default: 1MiB]
       --max-output-bytes SIZE   Largest single result [default: 16MiB]
       --max-work N           Bound evaluation work per record
+      --threads N            Worker threads; output order is kept [default: auto]
       --check                Validate options and expression, then exit
   -h, --help                 Print help
   -V, --version              Print version
 
 Results: missing writes nothing; a sequence writes one line per item.
+Threads: auto uses available parallelism minus 2, at least 1; -n, -s and --check ignore it.
 Exit: 0 ok, 1 record or I/O error, 2 usage or compile error.
       With -e: 1 last result false/null, 4 no result, 5 error.
 "#;

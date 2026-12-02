@@ -4,6 +4,13 @@
 `crates/jx-cli` owns NDJSON framing, files and output policy. Both use the same
 execution foundation. No runtime engine selection or AST evaluation is involved.
 
+The library has no worker pool. The CLI owns one ordered pool over bounded blocks
+of complete records. Workers share immutable expressions and own their workspaces
+and serialization buffers; one writer preserves input order for results and errors.
+Automatic threading keeps inputs within one block sequential. Explicit worker
+counts include neither the reader nor the writer; null input, slurp and checks
+stay sequential. See [CLI threading](docs/cli.md#options-and-limits).
+
 ```text
 source → parser / lexical and ancestry analysis → constant preparation
        → shared semantic IR → local optimization / acquisition / register layout

@@ -15,7 +15,7 @@ jx -s '$sum($.amount)' orders.ndjson
 ```
 
 No files, or a `-` argument, reads stdin. Files and stdin are processed in argument
-order. By default the CLI stops on the first error and uses synchronous backpressure;
+order. By default the CLI stops on the first error and uses bounded backpressure;
 without `-s`, it never reads a complete file into memory.
 
 ## Expressions and input
@@ -90,6 +90,7 @@ retained engine values can require additional memory.
 | `--max-record-bytes SIZE` | Positive per-value (or slurped array) byte limit; default 1,048,576 |
 | `--max-output-bytes SIZE` | Positive per-result serialized byte limit; default 16,777,216 |
 | `--max-work N` | Cooperative work budget plus other default evaluation limits, per input record |
+| `--threads N` | Positive worker count or `auto` (default); keep output and diagnostic order |
 | `-h`, `--help` | Print usage and options |
 | `-V`, `--version` | Print package version |
 
@@ -103,11 +104,23 @@ Sizes accept plain bytes or the case-sensitive binary suffixes `KiB`, `MiB`, and
 `GiB` (powers of 1024). Limits must be positive and fit the platform's byte count.
 `--max-work` accepts a positive integer without a size suffix.
 
+`--threads` defaults to `auto`: available parallelism minus two, with at least one
+worker. The count covers workers; the reader and writer are extra. Input that fits
+in one reader block stays sequential with `auto`. `--threads 1` uses sequential
+processing without extra threads. `-n`, `-s`, and `--check` ignore `--threads`.
+
+The reader hands off owned blocks of complete records, retaining a partial record
+for its next read. Workers validate, evaluate, and serialize with private scratch;
+the writer emits blocks in input order. About two blocks per worker may be in
+flight. A pipe hands off complete records after each read, without waiting to fill
+a block or reach EOF. Failures stop delivery at the same point as sequential
+processing; later blocks are discarded. A downstream broken pipe stops the run.
+
 `--vars` takes an inline strict JSON object or `@PATH` to read one from a UTF-8
 file. File read, UTF-8, JSON, and non-object errors identify the path.
 
 ```sh
-jx -f report.jsonata --vars @policy.json --pretty big.ndjson
+jx -f report.jsonata --vars @policy.json --pretty --threads 6 big.ndjson
 if jx -e 'status = "paid"' order.json >/dev/null; then ship; fi
 ```
 
