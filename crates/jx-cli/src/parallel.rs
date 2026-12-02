@@ -1,6 +1,6 @@
 //! Bounded block evaluation with delivery in input order.
 use crate::{
-    records::Records,
+    records::{BLOCK_BYTES, Records},
     stream::{self, Buffers, Config},
 };
 use std::{
@@ -25,10 +25,36 @@ pub fn run(
     buffers: &mut Buffers,
     config: &Config,
     source: &str,
-    threads: usize,
+    threads: Option<usize>,
 ) -> io::Result<()> {
+    let auto = threads.is_none();
+    let threads = threads.unwrap_or_else(|| {
+        thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2).max(1))
+    });
     if threads == 1 {
         return stream::run(reader, output, expression, buffers, config, source);
+    }
+    let mut records = Records::new(reader, config.record_bytes);
+    let mut pending = None;
+    if auto {
+        while let Some(block) = records.next_block()? {
+            if records.read_bytes > BLOCK_BYTES {
+                pending = Some(block);
+                break;
+            }
+            stream::run_records(
+                &mut Records::from_block(block, config.record_bytes),
+                output,
+                expression,
+                buffers,
+                config,
+                |error| eprintln!("jx: {source}: {error}"),
+            )?;
+            output.flush()?;
+        }
+        if pending.is_none() {
+            return Ok(());
+        }
     }
     let (ordered_tx, ordered_rx) = mpsc::sync_channel(threads.saturating_mul(2));
     let mut workers = Vec::new();
@@ -59,12 +85,13 @@ pub fn run(
             }
         }));
     }
-    let limit = config.record_bytes;
     let reader = thread::spawn(move || {
-        let mut records = Records::new(reader, limit);
         let mut worker = 0;
         loop {
-            let block = records.next_block();
+            let block = match pending.take() {
+                Some(block) => Ok(Some(block)),
+                None => records.next_block(),
+            };
             if matches!(block, Ok(None)) {
                 break;
             }
@@ -118,3 +145,7 @@ pub fn run(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "parallel_tests.rs"]
+mod tests;

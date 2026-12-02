@@ -10,7 +10,7 @@ use std::io::{self, Read};
 
 /// Initial block size. A record larger than the block grows it, up to the
 /// record limit.
-const BLOCK_BYTES: usize = 1024 * 1024;
+pub const BLOCK_BYTES: usize = 1024 * 1024;
 
 fn is_ws(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
@@ -145,6 +145,7 @@ fn exceeds_limit(line: usize) -> io::Error {
 }
 
 pub struct Records<R> {
+    pub read_bytes: usize,
     reader: R,
     block: Vec<u8>,
     /// Start of unconsumed bytes in `block`.
@@ -208,6 +209,7 @@ impl<R: Read> Records<R> {
 
     fn with_block_bytes(reader: R, limit: usize, block_bytes: usize) -> Self {
         Self {
+            read_bytes: 0,
             reader,
             block: vec![0; block_bytes.max(1)],
             pos: 0,
@@ -238,6 +240,7 @@ impl<R: Read> Records<R> {
                 io::Error::new(error.kind(), format!("line {}: {error}", self.line))
             })?;
         self.end += read;
+        self.read_bytes = self.read_bytes.saturating_add(read);
         self.eof = read == 0;
         Ok(read > 0)
     }
@@ -316,6 +319,7 @@ impl<R: Read> Records<R> {
 impl Records<io::Empty> {
     pub fn from_block((line, block): (usize, Vec<u8>), limit: usize) -> Self {
         Self {
+            read_bytes: 0,
             end: block.len(),
             block,
             line,

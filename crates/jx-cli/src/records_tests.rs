@@ -427,6 +427,13 @@ fn byte_matches_are_exact_in_every_lane() {
 
 #[test]
 fn owned_blocks_frame_like_sequential_records_at_small_read_sizes() {
+    struct Chunked<'a>(&'a [u8], usize);
+    impl Read for Chunked<'_> {
+        fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+            let len = output.len().min(self.1);
+            self.0.read(&mut output[..len])
+        }
+    }
     fn collect(mut records: Records<impl Read>) -> (Vec<(usize, Vec<u8>)>, Option<String>) {
         let mut result = Vec::new();
         loop {
@@ -451,7 +458,8 @@ fn owned_blocks_frame_like_sequential_records_at_small_read_sizes() {
         for limit in [4, 16, 64] {
             for size in 1..=33 {
                 let expected = collect(Records::with_block_bytes(input.as_bytes(), limit, size));
-                let mut records = Records::with_block_bytes(input.as_bytes(), limit, size);
+                let mut records =
+                    Records::with_block_bytes(Chunked(input.as_bytes(), 1 + size % 7), limit, size);
                 let (mut result, mut error) = (Vec::new(), None);
                 loop {
                     match records.next_block() {

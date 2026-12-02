@@ -52,7 +52,7 @@ pub struct Args {
     pub max_record_bytes: usize,
     pub max_output_bytes: usize,
     pub max_work: Option<usize>,
-    pub threads: usize,
+    pub threads: Option<usize>,
     pub version: bool,
 }
 
@@ -76,7 +76,7 @@ impl Args {
             max_record_bytes: 1024 * 1024,
             max_output_bytes: 16 * 1024 * 1024,
             max_work: None,
-            threads: 1,
+            threads: None,
             version: false,
         };
         let mut expression_file: Option<PathBuf> = None;
@@ -172,7 +172,14 @@ impl Args {
                     "--max-work" => {
                         parsed.max_work = Some(parse_positive_usize(Some(value()?), flag)?)
                     }
-                    "--threads" => parsed.threads = parse_positive_usize(Some(value()?), flag)?,
+                    "--threads" => {
+                        let value = value()?;
+                        parsed.threads = if value == "auto" {
+                            None
+                        } else {
+                            Some(parse_positive_usize(Some(value), flag)?)
+                        };
+                    }
                     _ => return Err(format!("unknown option: {}", arg.to_string_lossy())),
                 }
                 if long || short == bytes.len() || valued {

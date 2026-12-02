@@ -163,9 +163,9 @@ fn block_crossings_and_multiple_sources_keep_global_order() {
 
 #[test]
 fn a_paused_pipe_delivers_before_eof_and_a_closed_output_exits() {
-    for closed in [false, true] {
+    for (closed, threads) in [(false, "2"), (true, "2"), (false, "auto"), (true, "auto")] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_jx"))
-            .args(["$", "--threads=2"])
+            .args(["$", "--threads", threads])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -221,5 +221,23 @@ fn thread_values_and_sequential_modes() {
         vec!["--check", "$", "missing.json"],
     ] {
         compare(&args, b"1\n2\n");
+    }
+}
+
+#[test]
+fn auto_preserves_small_input_bytes_diagnostics_and_status() {
+    for input in [b"1\nfalse\n".as_slice(), b"1\n[0,]\nnull\n", b""] {
+        for skip in ["fail", "skip"] {
+            let expected = run(&["$", "--threads=1", "-e", "--on-error", skip], input);
+            for args in [
+                vec!["$", "-e", "--on-error", skip],
+                vec!["$", "--threads=auto", "-e", "--on-error", skip],
+            ] {
+                let actual = run(&args, input);
+                assert_eq!(actual.stdout, expected.stdout);
+                assert_eq!(actual.stderr, expected.stderr);
+                assert_eq!(actual.status.code(), expected.status.code());
+            }
+        }
     }
 }
