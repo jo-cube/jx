@@ -21,15 +21,16 @@ without `-s`, it never reads a complete file into memory.
 ## Expressions and input
 
 ```text
-jx [OPTIONS] [--] EXPRESSION [FILE ...]
-jx [OPTIONS] -f EXPRESSION_FILE [OPTIONS] [FILE ...]
+jx [OPTIONS] EXPRESSION [FILE ...]
+jx [OPTIONS] -f PROGRAM [FILE ...]
 ```
 
-Options may appear before the expression, and with `-f` may also follow the
-expression file path before input file arguments. Use `--` before a leading `-`
-expression or file name. File arguments after the expression are taken
-literally. Source is UTF-8; file names use native platform paths. Expression
-files can contain newlines and comments:
+Options may appear anywhere until `--`; after it, every argument is positional.
+Use `--` before an expression or file name starting with `-`. Long options with
+values accept `--name value` or `--name=value`. Short flags cluster (`-rn`), and
+`-f` accepts an attached path (`-fprogram.jsonata`). With `-f`, every positional
+argument is an input file, including those before `-f`. Source is UTF-8; file
+names use native platform paths. Expression files can contain newlines and comments:
 
 ```text
 /* transform.jsonata */
@@ -83,18 +84,31 @@ retained engine values can require additional memory.
 | `--pretty` | Pretty-print JSON output with 2-space indentation |
 | `-n`, `--null-input` | Evaluate once with absent input instead of reading input |
 | `-s`, `--slurp` | Read all input JSON values into a single JSON array |
+| `-e`, `--exit-status` | Set status from the last result written |
 | `--check` | Validate CLI options, `$vars`, and expression, then exit |
 | `--on-error MODE` | Record error policy: `fail` (default) or `skip` |
-| `--max-record-bytes N` | Positive per-value (or slurped array) byte limit; default 1,048,576 |
-| `--max-output-bytes N` | Positive per-result serialized byte limit; default 16,777,216 |
+| `--max-record-bytes SIZE` | Positive per-value (or slurped array) byte limit; default 1,048,576 |
+| `--max-output-bytes SIZE` | Positive per-result serialized byte limit; default 16,777,216 |
 | `--max-work N` | Cooperative work budget plus other default evaluation limits, per input record |
 | `-h`, `--help` | Print usage and options |
 | `-V`, `--version` | Print package version |
 
 ```sh
-jx --max-record-bytes 10485760 --max-output-bytes 33554432 '$' large.ndjson
+jx --max-record-bytes 10MiB --max-output-bytes 32MiB '$' large.ndjson
 jx --max-work 100000 '$sum(items.price)' records.ndjson
 jx -n --vars '{"tax":0.08}' '100 * (1 + $vars.tax)'
+```
+
+Sizes accept plain bytes or the case-sensitive binary suffixes `KiB`, `MiB`, and
+`GiB` (powers of 1024). Limits must be positive and fit the platform's byte count.
+`--max-work` accepts a positive integer without a size suffix.
+
+`--vars` takes an inline strict JSON object or `@PATH` to read one from a UTF-8
+file. File read, UTF-8, JSON, and non-object errors identify the path.
+
+```sh
+jx -f report.jsonata --vars @policy.json --pretty big.ndjson
+if jx -e 'status = "paid"' order.json >/dev/null; then ship; fi
 ```
 
 Work units are semantic checkpoints, not CPU instructions. Controls are cooperative;
@@ -109,8 +123,28 @@ Diagnostics include expression location or file/line, phase and error kind.
 | --- | --- |
 | 0 | Success, including a downstream broken pipe |
 | 1 | Input, evaluation, serialization or I/O failure |
-| 2 | Usage, expression-file, `$vars`, or compilation failure |
+| 2 | Usage, program-file, `$vars`, or compilation failure |
 
 Earlier complete outputs are flushed when later work fails. Inspect the exit status when
 using output from a partial run. With `--on-error skip`, record validation, evaluation,
 and serialization failures are logged to stderr and processing continues.
+
+With `-e` / `--exit-status`, successful evaluation uses the **last item actually
+written**, across all records and files. Missing writes nothing and does not
+replace an earlier result. A sequence uses its last written item; an array stays
+one result. With `-s`, the expression runs once on the combined input array and
+its last written item determines the status.
+
+| Status with `-e` | Meaning |
+| --- | --- |
+| 0 | Last result is neither `false` nor `null`; also a broken pipe |
+| 1 | Last result is `false` or `null` |
+| 2 | Usage, program-file, `$vars`, or compilation failure |
+| 4 | No result was written |
+| 5 | Input, evaluation, serialization or I/O failure |
+
+Zero, empty strings, arrays and objects produce status 0. Raw strings `false` and
+`null` are strings and produce status 0. Failures take priority over the last
+result. Skipped record errors retain the normal successful-run rule, so `-e`
+uses the last written result (or 4 if none). `--check` exits 0 after successful
+validation even with `-e`.

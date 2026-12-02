@@ -1,37 +1,36 @@
 use std::{ffi::OsString, path::PathBuf};
 
-pub const HELP: &str = "Usage: jx [OPTIONS] [--] EXPRESSION [FILE ...]
-       jx [OPTIONS] -f EXPRESSION_FILE [OPTIONS] [FILE ...]
+pub const HELP: &str = r#"Usage: jx [OPTIONS] EXPRESSION [FILE ...]
+       jx [OPTIONS] -f PROGRAM [FILE ...]
 
-Compile once and stream JSON (NDJSON, pretty-printed, or whitespace-separated).
-No files, or '-', reads stdin. Missing emits no output; sequences emit one
-value per item; arrays stay one value. Use -- before expressions or files
-starting with '-'.
+Evaluate a JSONata expression against each JSON value in FILEs or stdin
+(NDJSON, pretty-printed or concatenated). '-' is stdin. Options may appear
+anywhere; use -- before an expression or file that starts with '-'.
 
-Options:
-  -f, --from-file PATH  Read UTF-8 JSONata source from a file
-      --vars OBJECT|@PATH     Strict JSON object bound as $vars
-  -r, --raw-output            Emit string results unquoted (raw UTF-8)
-      --pretty                Pretty-print JSON output with 2-space indentation
-  -n, --null-input            Evaluate once with absent input instead of reading input
-  -s, --slurp                 Read all input JSON values into a single array
-      --check                 Validate options, $vars, and expression, then exit
-      --on-error MODE         Record error policy: fail (default) or skip
-      --max-record-bytes N    Input JSON value limit in bytes (default 1048576)
-      --max-output-bytes N    Per-result output limit in bytes (default 16777216)
-      --max-work N            Enable cooperative limits with N work checkpoints
-  -h, --help                  Print help
-  -V, --version               Print version
+Input:
+  -f, --from-file PATH       Read the expression from PATH
+  -n, --null-input           Evaluate once with no input (absent, not null)
+  -s, --slurp                Read all input values into one array
+      --vars OBJECT|@PATH    JSON object bound as $vars
 
-Examples:
-  jx 'customer.id' records.ndjson
-  jx -r 'database.host' config.json
-  jx -s '$sum($.amount)' orders.ndjson
-  jx -n --vars '{\"n\":6}' '$vars.n * 7'
+Output:
+  -r, --raw-output           Write string results without quotes
+      --pretty               Indent JSON with 2 spaces
+  -e, --exit-status          Status from the last result: 1 false/null, 4 none
 
-A failed result publishes no partial output; earlier complete outputs remain.
-Exit codes: 0 success/broken pipe, 1 record or I/O error, 2 usage/compile error.
-";
+Errors and limits:
+      --on-error fail|skip   On a bad record: stop (default) or log and go on
+      --max-record-bytes SIZE   Largest input value [default: 1MiB]
+      --max-output-bytes SIZE   Largest single result [default: 16MiB]
+      --max-work N           Bound evaluation work per record
+      --check                Validate options and expression, then exit
+  -h, --help                 Print help
+  -V, --version              Print version
+
+Results: missing writes nothing; a sequence writes one line per item.
+Exit: 0 ok, 1 record or I/O error, 2 usage or compile error.
+      With -e: 1 last result false/null, 4 no result, 5 error.
+"#;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorPolicy {

@@ -524,7 +524,13 @@ fn help_describes_limits_exit_policy_and_rejects_retired_options() {
         "--max-output-bytes",
         "--max-work",
         "--version",
-        "Exit codes:",
+        "--exit-status",
+        "--vars OBJECT|@PATH",
+        "Input:",
+        "Output:",
+        "Errors and limits:",
+        "Exit:",
+        "With -e: 1 last result false/null, 4 no result, 5 error.",
     ] {
         assert!(help.contains(option), "{option}");
     }

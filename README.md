@@ -43,7 +43,8 @@ jx -f transform.jsonata first.ndjson - second.ndjson > results.ndjson
 
 Each input JSON value is evaluated independently (NDJSON, pretty-printed multi-line
 documents, or concatenated JSON; use `-s` to slurp all values into one array, `-r`
-for raw strings, `--pretty` for pretty output, and `--vars OBJECT` or `--vars @PATH` for `$vars`).
+for raw strings, `--pretty` for pretty output, `--vars OBJECT` or `--vars @PATH`
+for `$vars`, and `-e` for status from the last result).
 Missing produces no output; sequences produce one value per item; arrays remain one
 JSON value. `[items.id]` builds one array from a path.
 The [CLI guide](docs/cli.md) covers quoting, result shape, limits and errors.
