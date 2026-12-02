@@ -9,7 +9,7 @@ value per item; arrays stay one value. Use -- before expressions or files
 starting with '-'.
 
 Options:
-  -f, --expression-file PATH  Read UTF-8 JSONata source from a file
+  -f, --from-file PATH  Read UTF-8 JSONata source from a file
       --vars OBJECT           Strict JSON object bound as $vars
       --vars-file PATH        Read strict JSON $vars object from a UTF-8 file
   -r, --raw-output            Emit string results unquoted (raw UTF-8)
@@ -111,7 +111,7 @@ impl Args {
                 };
                 let valued = matches!(
                     flag,
-                    "f" | "--expression-file"
+                    "f" | "--from-file"
                         | "--vars"
                         | "--vars-file"
                         | "--on-error"
@@ -122,10 +122,10 @@ impl Args {
                 if attached.is_some() && !valued {
                     return Err(format!("{flag} does not take a value"));
                 }
-                let mut value = || {
-                    attached
-                        .or_else(|| args.next())
-                        .ok_or_else(|| format!("{flag} requires a value"))
+                let value = || {
+                    attached.or_else(|| args.next()).ok_or_else(|| {
+                        format!("{}{flag} requires a value", if long { "" } else { "-" })
+                    })
                 };
                 match flag {
                     "h" | "--help" => return Ok(None),
@@ -138,9 +138,9 @@ impl Args {
                     "n" | "--null-input" => parsed.null_input = true,
                     "s" | "--slurp" => parsed.slurp = true,
                     "--check" => parsed.check = true,
-                    "f" | "--expression-file" => {
+                    "f" | "--from-file" => {
                         if expression_file.is_some() {
-                            return Err("--expression-file may only be specified once".to_owned());
+                            return Err("--from-file may only be specified once".to_owned());
                         }
                         expression_file = Some(PathBuf::from(value()?));
                     }

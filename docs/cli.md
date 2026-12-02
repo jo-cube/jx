@@ -77,7 +77,7 @@ retained engine values can require additional memory.
 
 | Option | Behavior |
 | --- | --- |
-| `-f`, `--expression-file PATH` | Read the expression from a file |
+| `-f`, `--from-file PATH` | Read the expression from a file |
 | `--vars OBJECT` | Strict JSON object bound as `$vars` |
 | `--vars-file PATH` | Read the strict JSON `$vars` object from a UTF-8 file |
 | `-r`, `--raw-output` | Emit string results as unquoted UTF-8 text |

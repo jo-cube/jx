@@ -503,7 +503,7 @@ fn expression_file_failures_keep_usage_exit_and_empty_stdout() {
     std::fs::write(&path, b"1+\xff").unwrap();
     let invalid_utf8 = run(&["-f", path.to_str().unwrap()], b"null\n");
     std::fs::write(&path, "1+\n").unwrap();
-    let invalid_expression = run(&["--expression-file", path.to_str().unwrap()], b"null\n");
+    let invalid_expression = run(&["--from-file", path.to_str().unwrap()], b"null\n");
     std::fs::remove_file(&path).unwrap();
     let missing_file = run(&["-f", path.to_str().unwrap()], b"null\n");
     for output in [invalid_utf8, invalid_expression, missing_file] {
@@ -519,7 +519,7 @@ fn help_describes_limits_exit_policy_and_rejects_retired_options() {
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     for option in [
-        "--expression-file",
+        "--from-file",
         "--max-record-bytes",
         "--max-output-bytes",
         "--max-work",
@@ -715,7 +715,7 @@ fn valued_options_accept_equals_and_short_values_attach() {
     std::fs::write(&source, "$vars.name").unwrap();
     std::fs::write(&vars, r#"{"name":"Ada"}"#).unwrap();
     for program in [
-        format!("--expression-file={}", source.display()),
+        format!("--from-file={}", source.display()),
         format!("-f{}", source.display()),
     ] {
         let output = run(
@@ -755,7 +755,7 @@ fn option_errors_name_unknown_options_and_missing_values() {
     }
     for flag in [
         "-f",
-        "--expression-file",
+        "--from-file",
         "--vars",
         "--vars-file",
         "--on-error",
