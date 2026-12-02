@@ -111,3 +111,86 @@ fn escaped_demands_preserve_decoded_key_order_and_replacement() {
         );
     }
 }
+
+#[test]
+fn demanded_keys_match_exactly_across_schema_sizes() {
+    let long = "x".repeat(64);
+    let longer = "x".repeat(65);
+    let names = [
+        "",
+        "a",
+        "abcdefghA",
+        "abcdefghB",
+        "a\0",
+        "éclair",
+        "😀",
+        "a/b",
+        "id",
+        "items",
+        "tenant",
+        "price",
+        "qty",
+        "longer_than_eight",
+        "abcdefgh",
+        "abcdefg",
+        "abcdef",
+        "abcde",
+        "abcd",
+        "abc",
+        "ab",
+        long.as_str(),
+        longer.as_str(),
+    ];
+    for count in [1, 2, 3, 4, 5, names.len()] {
+        let names = &names[..count];
+        let source = format!(
+            "{{{}}}",
+            names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| format!("'k{i}':`{name}`"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let mut members = vec![r#""abcdefghC":999,"abcdefghAB":999,"absent":999"#.to_owned()];
+        let mut expected = serde_json::Map::new();
+        for (i, name) in names.iter().enumerate() {
+            members.push(format!("{}:{i}", serde_json::to_string(name).unwrap()));
+            let escaped = name
+                .encode_utf16()
+                .map(|unit| format!("\\u{unit:04x}"))
+                .collect::<String>();
+            members.push(format!("\"{escaped}\":{}", i + 100));
+            expected.insert(format!("k{i}"), Value::from(i + 100));
+        }
+        members.push(r#""abcdefghC":999,"abcdefghAB":999,"absent":999"#.to_owned());
+        members.push(r#""\ud800":999"#.to_owned());
+        let input = format!("{{{}}}", members.join(",")).into_bytes();
+        let expression = jx::compile(&source).unwrap();
+        let plan = jx::InputPlan::new([&expression]);
+        let mut workspace = jx::execution::Workspace::default();
+        for validated in [false, true] {
+            let prepared = if validated {
+                plan.prepare_validated_with_workspace(jx::validate(&input).unwrap(), &mut workspace)
+            } else {
+                plan.prepare_with_workspace(&input, &mut workspace).unwrap()
+            };
+            let mut out = Vec::new();
+            assert!(prepared.write_json(0, &mut out).unwrap());
+            assert_eq!(
+                serde_json::from_slice::<Value>(&out).unwrap(),
+                Value::Object(expected.clone()),
+                "{source}"
+            );
+        }
+        let missing = br#"{"abcdefghC":999,"abcdefghAB":999,"absent":999,"\ud800":999}"#;
+        let mut out = Vec::new();
+        assert!(
+            plan.prepare(missing)
+                .unwrap()
+                .write_json(0, &mut out)
+                .unwrap()
+        );
+        assert_eq!(out, b"{}", "{source}");
+    }
+}

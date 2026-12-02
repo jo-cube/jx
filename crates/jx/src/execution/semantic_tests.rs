@@ -1160,12 +1160,7 @@ fn borrowed_row_ports_cross_calls_without_owning_the_row_index() {
 #[test]
 fn nested_rows_with_one_schema_keep_distinct_input_views() {
     use input::{Cell, Input};
-    let schema = acquisition::Schema {
-        nodes: vec![acquisition::Node {
-            children: Box::new([]),
-            end: 1,
-        }],
-    };
+    let schema = acquisition::Schema::build(Vec::new());
     let outer = crate::validate(br#"{"v":1}"#).unwrap();
     let inner = crate::validate(br#"{"v":2}"#).unwrap();
     let mut a = vec![acquisition::Span::default(); schema.nodes.len()];

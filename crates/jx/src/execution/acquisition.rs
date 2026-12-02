@@ -12,6 +12,8 @@ pub(crate) struct Schema {
 #[derive(Debug)]
 pub(crate) struct Node {
     pub children: Box<[(Box<str>, usize)]>,
+    lookup: Box<[(usize, u64, usize)]>,
+    lengths: u64,
     pub end: usize,
 }
 #[derive(Default)]
@@ -24,7 +26,7 @@ pub(crate) struct Span {
     pub end: usize,
 }
 impl Schema {
-    fn build(paths: Vec<Vec<String>>) -> Self {
+    pub(super) fn build(paths: Vec<Vec<String>>) -> Self {
         let mut root = Builder::default();
         for path in paths {
             let mut at = &mut root;
@@ -36,15 +38,28 @@ impl Schema {
             let id = nodes.len();
             nodes.push(Node {
                 children: Box::new([]),
+                lookup: Box::new([]),
+                lengths: 0,
                 end: 0,
             });
-            let children = b
+            let children: Box<[(Box<str>, usize)]> = b
                 .children
                 .into_iter()
                 .map(|(name, child)| (name.into_boxed_str(), flatten(child, nodes)))
                 .collect();
+            let mut lookup = children
+                .iter()
+                .enumerate()
+                .map(|(i, (name, _))| (name.len(), key_prefix(name), i))
+                .collect::<Vec<_>>();
+            lookup.sort_unstable();
+            let lengths = children
+                .iter()
+                .fold(0, |mask, (name, _)| mask | (1 << name.len().min(63)));
             nodes[id] = Node {
                 children,
+                lookup: lookup.into_boxed_slice(),
+                lengths,
                 end: nodes.len(),
             };
             id
@@ -54,14 +69,29 @@ impl Schema {
         Self { nodes }
     }
     pub fn child(&self, id: usize, name: &str) -> Option<usize> {
-        let children = &self.nodes[id].children;
+        let node = &self.nodes[id];
+        let children = &node.children;
         if let [(key, child)] = children.as_ref() {
             return (key.as_ref() == name).then_some(*child);
         }
-        children
-            .binary_search_by(|(key, _)| key.as_ref().cmp(name))
-            .ok()
-            .map(|i| children[i].1)
+        if node.lengths & (1 << name.len().min(63)) == 0 {
+            return None;
+        }
+        let signature = (name.len(), key_prefix(name));
+        let matched = |&(len, prefix, i): &(usize, u64, usize)| {
+            let (key, child) = &children[i];
+            ((len, prefix) == signature && key.as_ref() == name).then_some(*child)
+        };
+        if node.lookup.len() <= 4 {
+            return node.lookup.iter().find_map(matched);
+        }
+        let start = node
+            .lookup
+            .partition_point(|&(len, prefix, _)| (len, prefix) < signature);
+        node.lookup[start..]
+            .iter()
+            .take_while(|&&(len, prefix, _)| (len, prefix) == signature)
+            .find_map(matched)
     }
     pub fn encoded_child(&self, id: usize, name: &str, decoded: &mut String) -> Option<usize> {
         if !name.as_bytes().contains(&b'\\') {
@@ -88,6 +118,25 @@ impl Schema {
     }
     pub fn has_fields(&self) -> bool {
         self.nodes.len() > 1
+    }
+}
+
+fn key_prefix(name: &str) -> u64 {
+    let bytes = name.as_bytes();
+    match bytes.len() {
+        0 => 0,
+        1 => u64::from(bytes[0]),
+        2..=3 => {
+            u64::from(u16::from_le_bytes(bytes[..2].try_into().unwrap()))
+                | (u64::from(bytes[bytes.len() - 1]) << ((bytes.len() - 1) * 8))
+        }
+        4..=7 => {
+            u64::from(u32::from_le_bytes(bytes[..4].try_into().unwrap()))
+                | (u64::from(u32::from_le_bytes(
+                    bytes[bytes.len() - 4..].try_into().unwrap(),
+                )) << ((bytes.len() - 4) * 8))
+        }
+        _ => u64::from_le_bytes(bytes[..8].try_into().unwrap()),
     }
 }
 
