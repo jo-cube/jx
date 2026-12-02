@@ -162,6 +162,50 @@ impl<R: Read> Records<R> {
         Self::with_block_bytes(reader, limit, BLOCK_BYTES)
     }
 
+    /// Hand off complete records from the current read, keeping its partial tail.
+    pub fn next_block(&mut self) -> io::Result<Option<(usize, Vec<u8>)>> {
+        let Some((line, record)) = self.next_record()? else {
+            return Ok(None);
+        };
+        let len = record.len();
+        let start = self.pos - len;
+        let first_end = self.pos;
+        let mut cut = first_end;
+        let mut pos = cut;
+        while pos < self.end {
+            while pos < self.end && is_ws(self.block[pos]) {
+                pos += 1;
+            }
+            if pos == self.end {
+                break;
+            }
+            let first = self.block[pos];
+            let mut scan = Scan {
+                in_string: first == b'"',
+                offset: usize::from(first == b'"'),
+                ..Scan::default()
+            };
+            let record = &self.block[pos..self.end];
+            let len = if matches!(first, b'{' | b'[' | b'"') {
+                scan.container(record)
+            } else {
+                scan.scalar(record)
+            };
+            let Some(len) = len else { break };
+            pos += len;
+            cut = pos;
+        }
+        self.line += count_newlines(&self.block[first_end..cut]);
+        let mut block =
+            std::mem::replace(&mut self.block, vec![0; BLOCK_BYTES.max(self.end - cut)]);
+        self.end -= cut;
+        self.block[..self.end].copy_from_slice(&block[cut..cut + self.end]);
+        self.pos = 0;
+        block.truncate(cut);
+        block.drain(..start);
+        Ok(Some((line, block)))
+    }
+
     fn with_block_bytes(reader: R, limit: usize, block_bytes: usize) -> Self {
         Self {
             reader,
@@ -266,6 +310,20 @@ impl<R: Read> Records<R> {
         self.line += count_newlines(record);
         self.pos += len;
         Ok(Some((start_line, record)))
+    }
+}
+
+impl Records<io::Empty> {
+    pub fn from_block((line, block): (usize, Vec<u8>), limit: usize) -> Self {
+        Self {
+            end: block.len(),
+            block,
+            line,
+            limit,
+            reader: io::empty(),
+            pos: 0,
+            eof: true,
+        }
     }
 }
 

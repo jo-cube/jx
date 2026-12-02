@@ -424,3 +424,58 @@ fn byte_matches_are_exact_in_every_lane() {
         }
     }
 }
+
+#[test]
+fn owned_blocks_frame_like_sequential_records_at_small_read_sizes() {
+    fn collect(mut records: Records<impl Read>) -> (Vec<(usize, Vec<u8>)>, Option<String>) {
+        let mut result = Vec::new();
+        loop {
+            match records.next_record() {
+                Ok(Some((line, record))) => result.push((line, record.to_vec())),
+                Ok(None) => return (result, None),
+                Err(error) => return (result, Some(error.to_string())),
+            }
+        }
+    }
+    let cases = [
+        "1\n{\n\"a\":[1,2]}\"hello\\\"x\"true false\r\n{}[]\n",
+        "{}[1,]\nnull\n\n",
+        "1\n     \n2",
+        "\n",
+        "",
+        "1\n{\n\"long\":\"abcdefghijklmnopqrstuvwxyz\"}",
+        "{}\n\"unterminated",
+        "{}\n12345678901234567890",
+    ];
+    for input in cases {
+        for limit in [4, 16, 64] {
+            for size in 1..=33 {
+                let expected = collect(Records::with_block_bytes(input.as_bytes(), limit, size));
+                let mut records = Records::with_block_bytes(input.as_bytes(), limit, size);
+                let (mut result, mut error) = (Vec::new(), None);
+                loop {
+                    match records.next_block() {
+                        Ok(Some(block)) => {
+                            let (values, failure) = collect(Records::from_block(block, limit));
+                            result.extend(values);
+                            if failure.is_some() {
+                                error = failure;
+                                break;
+                            }
+                        }
+                        Ok(None) => break,
+                        Err(failure) => {
+                            error = Some(failure.to_string());
+                            break;
+                        }
+                    }
+                }
+                assert_eq!(
+                    (result, error),
+                    expected,
+                    "{input:?}, limit {limit}, size {size}"
+                );
+            }
+        }
+    }
+}

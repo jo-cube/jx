@@ -52,6 +52,7 @@ pub struct Args {
     pub max_record_bytes: usize,
     pub max_output_bytes: usize,
     pub max_work: Option<usize>,
+    pub threads: usize,
     pub version: bool,
 }
 
@@ -75,6 +76,7 @@ impl Args {
             max_record_bytes: 1024 * 1024,
             max_output_bytes: 16 * 1024 * 1024,
             max_work: None,
+            threads: 1,
             version: false,
         };
         let mut expression_file: Option<PathBuf> = None;
@@ -115,6 +117,7 @@ impl Args {
                         | "--max-record-bytes"
                         | "--max-output-bytes"
                         | "--max-work"
+                        | "--threads"
                 );
                 if attached.is_some() && !valued {
                     return Err(format!("{flag} does not take a value"));
@@ -169,6 +172,7 @@ impl Args {
                     "--max-work" => {
                         parsed.max_work = Some(parse_positive_usize(Some(value()?), flag)?)
                     }
+                    "--threads" => parsed.threads = parse_positive_usize(Some(value()?), flag)?,
                     _ => return Err(format!("unknown option: {}", arg.to_string_lossy())),
                 }
                 if long || short == bytes.len() || valued {
@@ -199,7 +203,7 @@ impl Args {
 
 fn parse_positive_usize(value: Option<OsString>, flag: &str) -> Result<usize, String> {
     let source = value.and_then(|n| n.into_string().ok()).unwrap_or_default();
-    let (digits, multiplier) = if flag == "--max-work" {
+    let (digits, multiplier) = if matches!(flag, "--max-work" | "--threads") {
         (source.as_str(), 1)
     } else {
         [
@@ -223,7 +227,7 @@ fn parse_positive_usize(value: Option<OsString>, flag: &str) -> Result<usize, St
         .ok_or_else(|| {
             format!(
                 "{flag} requires a positive {}",
-                if flag == "--max-work" {
+                if matches!(flag, "--max-work" | "--threads") {
                     "integer"
                 } else {
                     "byte count (bytes, KiB, MiB or GiB)"

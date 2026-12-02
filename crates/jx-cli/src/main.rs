@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod args;
+mod parallel;
 mod records;
 mod stream;
 
@@ -112,7 +113,7 @@ fn run(args: args::Args, expression: &jx::Expression) -> io::Result<u8> {
             .map(|()| buffer.last_status.unwrap_or(4));
     }
 
-    let mut stdin = io::stdin().lock();
+    let mut stdin = io::stdin();
     let files = if args.files.is_empty() {
         vec!["-".into()]
     } else {
@@ -159,17 +160,26 @@ fn run(args: args::Args, expression: &jx::Expression) -> io::Result<u8> {
     let result = files.into_iter().try_for_each(|path| {
         let name = path.display().to_string();
         let process = if path.as_os_str() == "-" {
-            stream::run(
-                &mut stdin,
+            parallel::run(
+                io::stdin(),
                 &mut output,
                 expression,
                 &mut buffer,
                 &config,
                 &name,
+                args.threads,
             )
         } else {
             File::open(&path).and_then(|file| {
-                stream::run(file, &mut output, expression, &mut buffer, &config, &name)
+                parallel::run(
+                    file,
+                    &mut output,
+                    expression,
+                    &mut buffer,
+                    &config,
+                    &name,
+                    args.threads,
+                )
             })
         };
         process.map_err(|error| io::Error::new(error.kind(), format!("{name}: {error}")))

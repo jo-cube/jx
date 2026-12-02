@@ -27,6 +27,7 @@ impl fmt::Display for Context {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Config {
     pub record_bytes: usize,
     pub output_bytes: usize,
@@ -254,6 +255,19 @@ pub fn run(
     source_name: &str,
 ) -> io::Result<()> {
     let mut records = Records::new(reader, config.record_bytes);
+    run_records(&mut records, output, expression, buffers, config, |error| {
+        eprintln!("jx: {source_name}: {error}");
+    })
+}
+
+pub fn run_records(
+    records: &mut Records<impl Read>,
+    output: &mut impl Write,
+    expression: &jx::Expression,
+    buffers: &mut Buffers,
+    config: &Config,
+    mut report: impl FnMut(io::Error),
+) -> io::Result<()> {
     while let Some((start_line, record)) = records.next_record()? {
         let result = evaluate_and_write(
             Some(record),
@@ -266,7 +280,7 @@ pub fn run(
         match result {
             Ok(()) => {}
             Err(error) if config.on_error == ErrorPolicy::Skip && !is_output_fatal(&error) => {
-                eprintln!("jx: {source_name}: {error}");
+                report(error);
             }
             Err(error) => return Err(error),
         }
