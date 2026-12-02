@@ -10,6 +10,7 @@ pub struct Buffers {
     compact: Vec<u8>,
     output: Vec<u8>,
     workspace: jx::execution::Workspace,
+    pub last_status: Option<u8>,
 }
 
 /// Error-message prefix naming the input line a record starts on. It is
@@ -228,7 +229,12 @@ pub fn evaluate_and_write(
                 output,
                 config,
                 context,
-            )
+            )?;
+            // Classify the written JSON, preserving raw strings such as "false".
+            let false_or_null = matches!(buffers.output.as_slice(), b"false\n" | b"null\n")
+                && !(config.raw_output && value.value_type() == jx::ValueType::String);
+            buffers.last_status = Some(u8::from(false_or_null));
+            Ok(())
         })
         .map_err(|error| match error {
             jx::ConsumeError::Consumer(error) => error,

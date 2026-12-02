@@ -48,12 +48,13 @@ fn main() -> ExitCode {
     if args.check {
         return ExitCode::SUCCESS;
     }
+    let exit_status = args.exit_status;
     match run(args, &expression) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => ExitCode::from(if exit_status { status } else { 0 }),
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("jx: {error}");
-            ExitCode::from(1)
+            ExitCode::from(if exit_status { 5 } else { 1 })
         }
     }
 }
@@ -84,7 +85,7 @@ fn compile_options(args: &args::Args) -> Result<jx::CompileOptions, String> {
     Ok(jx::CompileOptions::default().constant_binding("vars", value))
 }
 
-fn run(args: args::Args, expression: &jx::Expression) -> io::Result<()> {
+fn run(args: args::Args, expression: &jx::Expression) -> io::Result<u8> {
     let stdout = io::stdout();
     let mut output = BufWriter::with_capacity(IO_BUFFER_BYTES, stdout.lock());
     let mut buffer = stream::Buffers::default();
@@ -106,7 +107,9 @@ fn run(args: args::Args, expression: &jx::Expression) -> io::Result<()> {
             stream::Context(None),
         );
         let flushed = output.flush();
-        return result.and(flushed);
+        return result
+            .and(flushed)
+            .map(|()| buffer.last_status.unwrap_or(4));
     }
 
     let mut stdin = io::stdin().lock();
@@ -148,7 +151,9 @@ fn run(args: args::Args, expression: &jx::Expression) -> io::Result<()> {
             stream::Context(None),
         );
         let flushed = output.flush();
-        return result.and(flushed);
+        return result
+            .and(flushed)
+            .map(|()| buffer.last_status.unwrap_or(4));
     }
 
     let result = files.into_iter().try_for_each(|path| {
@@ -171,5 +176,7 @@ fn run(args: args::Args, expression: &jx::Expression) -> io::Result<()> {
     });
     // Earlier complete records remain observable even when a later record fails.
     let flushed = output.flush();
-    result.and(flushed)
+    result
+        .and(flushed)
+        .map(|()| buffer.last_status.unwrap_or(4))
 }

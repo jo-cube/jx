@@ -48,6 +48,7 @@ pub struct Args {
     pub null_input: bool,
     pub slurp: bool,
     pub check: bool,
+    pub exit_status: bool,
     pub on_error: ErrorPolicy,
     pub max_record_bytes: usize,
     pub max_output_bytes: usize,
@@ -70,6 +71,7 @@ impl Args {
             null_input: false,
             slurp: false,
             check: false,
+            exit_status: false,
             on_error: ErrorPolicy::Fail,
             max_record_bytes: 1024 * 1024,
             max_output_bytes: 16 * 1024 * 1024,
@@ -134,6 +136,7 @@ impl Args {
                     "n" | "--null-input" => parsed.null_input = true,
                     "s" | "--slurp" => parsed.slurp = true,
                     "--check" => parsed.check = true,
+                    "e" | "--exit-status" => parsed.exit_status = true,
                     "f" | "--from-file" => {
                         if expression_file.is_some() {
                             return Err("--from-file may only be specified once".to_owned());

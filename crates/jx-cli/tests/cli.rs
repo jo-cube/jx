@@ -888,3 +888,109 @@ fn size_suffixes_are_binary_and_reject_invalid_or_overflowed_limits() {
     }
     assert_eq!(run(&["--max-work=1KiB", "$"], b"").status.code(), Some(2));
 }
+
+#[test]
+fn exit_status_tracks_the_last_written_result() {
+    for (source, input, status) in [
+        ("$", &b"true\n"[..], 0),
+        ("$", &b"false\n"[..], 1),
+        ("$", &b"null\n"[..], 1),
+        ("$", &b"0\n\"\"\n[]\n{}\n"[..], 0),
+        ("$", &b"true\nfalse\n"[..], 1),
+        ("$", &b"false\ntrue\n"[..], 0),
+        ("$", &b""[..], 4),
+        ("missing", &b"{}\n"[..], 4),
+        // A later missing result leaves the previous written item as the last.
+        ("a", &b"{\"a\":false}\n{}\n"[..], 1),
+        ("a", &b"{\"a\":true}\n{}\n"[..], 0),
+        ("$", &b"1\n[0,]\n"[..], 5),
+        ("a+1", &b"{\"a\":null}\n"[..], 5),
+        ("[function(){1}]", &b"null\n"[..], 5),
+        ("a[", &b""[..], 2),
+    ] {
+        let output = run(&[source, "--exit-status"], input);
+        assert_eq!(
+            output.status.code(),
+            Some(status),
+            "{source}: {:?}",
+            output.stderr
+        );
+    }
+    for source in ["'false'", "'null'", "''"] {
+        assert_eq!(run(&["-ern", source], b"").status.code(), Some(0));
+    }
+    assert_eq!(run(&["-en", "false"], b"").status.code(), Some(1));
+    assert_eq!(run(&["-en", "missing"], b"").status.code(), Some(4));
+    assert_eq!(
+        run(&["-e", "--max-output-bytes=1", "$"], b"null")
+            .status
+            .code(),
+        Some(5)
+    );
+    assert_eq!(run(&["-e", "--check", "false"], b"").status.code(), Some(0));
+    assert_eq!(run(&["-e", "--vars=[]", "$"], b"").status.code(), Some(2));
+    assert_eq!(run(&["-e", "--unknown"], b"").status.code(), Some(2));
+}
+
+#[test]
+fn exit_status_uses_the_last_sequence_item_and_slurped_result() {
+    for (input, expected, status) in [
+        (
+            &b"{\"a\":[{\"b\":true},{\"b\":false}]}"[..],
+            &b"true\nfalse\n"[..],
+            1,
+        ),
+        (
+            &b"{\"a\":[{\"b\":false},{\"b\":true}]}"[..],
+            &b"false\ntrue\n"[..],
+            0,
+        ),
+        (
+            &b"{\"a\":[{\"b\":true},{\"b\":null}]}"[..],
+            &b"true\nnull\n"[..],
+            1,
+        ),
+        (&b"{\"a\":[]}"[..], &b""[..], 4),
+    ] {
+        for flags in ["-e", "-es"] {
+            let output = run(&[flags, "a.b"], input);
+            assert_eq!(
+                output.status.code(),
+                Some(status),
+                "{flags}: {:?}",
+                output.stderr
+            );
+            assert_eq!(output.stdout, expected);
+        }
+    }
+    assert_eq!(run(&["-es", "$"], b"").status.code(), Some(0));
+    assert_eq!(run(&["-es", "$count($)>0"], b"").status.code(), Some(1));
+    assert_eq!(run(&["-es", "$count($)>0"], b"1\n2").status.code(), Some(0));
+    assert_eq!(run(&["-es", "$"], b"[0,]").status.code(), Some(5));
+}
+
+#[test]
+fn exit_status_preserves_skip_success_and_broken_pipe() {
+    for flags in ["-e", "-es"] {
+        let output = run(&[flags, "--on-error=skip", "false"], b"[0,]\n1\n");
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.stdout, b"false\n");
+        assert!(!output.stderr.is_empty());
+    }
+    assert_eq!(
+        run(&["-e", "--on-error=skip", "$"], b"[0,]\n")
+            .status
+            .code(),
+        Some(4)
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_jx"))
+        .args(["-en", "[1..100000].$"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+}
