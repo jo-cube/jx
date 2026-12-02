@@ -12,7 +12,7 @@ Options:
   -f, --from-file PATH  Read UTF-8 JSONata source from a file
       --vars OBJECT|@PATH     Strict JSON object bound as $vars
   -r, --raw-output            Emit string results unquoted (raw UTF-8)
-  -p, --pretty                Pretty-print JSON output with 2-space indentation
+      --pretty                Pretty-print JSON output with 2-space indentation
   -n, --null-input            Evaluate once with absent input instead of reading input
   -s, --slurp                 Read all input JSON values into a single array
       --check                 Validate options, $vars, and expression, then exit
@@ -21,7 +21,7 @@ Options:
       --max-output-bytes N    Per-result output limit in bytes (default 16777216)
       --max-work N            Enable cooperative limits with N work checkpoints
   -h, --help                  Print help
-      --version               Print version
+  -V, --version               Print version
 
 Examples:
   jx 'customer.id' records.ndjson
@@ -125,12 +125,12 @@ impl Args {
                 };
                 match flag {
                     "h" | "--help" => return Ok(None),
-                    "--version" => {
+                    "V" | "--version" => {
                         parsed.version = true;
                         return Ok(Some(parsed));
                     }
                     "r" | "--raw-output" => parsed.raw_output = true,
-                    "p" | "--pretty" => parsed.pretty = true,
+                    "--pretty" => parsed.pretty = true,
                     "n" | "--null-input" => parsed.null_input = true,
                     "s" | "--slurp" => parsed.slurp = true,
                     "--check" => parsed.check = true,

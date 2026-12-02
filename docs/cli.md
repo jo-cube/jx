@@ -80,7 +80,7 @@ retained engine values can require additional memory.
 | `-f`, `--from-file PATH` | Read the expression from a file |
 | `--vars OBJECT\|@PATH` | Strict JSON object bound as `$vars`; `@PATH` reads a UTF-8 file |
 | `-r`, `--raw-output` | Emit string results as unquoted UTF-8 text |
-| `-p`, `--pretty` | Pretty-print JSON output with 2-space indentation |
+| `--pretty` | Pretty-print JSON output with 2-space indentation |
 | `-n`, `--null-input` | Evaluate once with absent input instead of reading input |
 | `-s`, `--slurp` | Read all input JSON values into a single JSON array |
 | `--check` | Validate CLI options, `$vars`, and expression, then exit |
@@ -89,7 +89,7 @@ retained engine values can require additional memory.
 | `--max-output-bytes N` | Positive per-result serialized byte limit; default 16,777,216 |
 | `--max-work N` | Cooperative work budget plus other default evaluation limits, per input record |
 | `-h`, `--help` | Print usage and options |
-| `--version` | Print package version |
+| `-V`, `--version` | Print package version |
 
 ```sh
 jx --max-record-bytes 10485760 --max-output-bytes 33554432 '$' large.ndjson

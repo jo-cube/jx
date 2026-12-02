@@ -616,7 +616,7 @@ fn slurp_null_input_raw_and_pretty_output() {
     assert!(raw.status.success());
     assert_eq!(raw.stdout, b"hello\nworld\n42\n");
 
-    let pretty = run(&["-p", "$"], br#"{"a":[1,{}],"empty":[]}"#);
+    let pretty = run(&["--pretty", "$"], br#"{"a":[1,{}],"empty":[]}"#);
     assert!(pretty.status.success());
     assert_eq!(
         pretty.stdout,
@@ -830,4 +830,22 @@ fn attached_paths_preserve_native_filename_bytes() {
         assert_eq!(output.stdout, b"Ada\n");
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn short_version_matches_long_version_and_works_after_positionals() {
+    for args in [
+        &["-V"][..],
+        &["--version"][..],
+        &["$", "-V"][..],
+        &["-nV"][..],
+    ] {
+        let output = run(args, b"");
+        assert!(output.status.success());
+        assert_eq!(
+            output.stdout,
+            format!("jx {}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+        );
+        assert!(output.stderr.is_empty());
+    }
 }
