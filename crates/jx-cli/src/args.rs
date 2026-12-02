@@ -10,8 +10,7 @@ starting with '-'.
 
 Options:
   -f, --from-file PATH  Read UTF-8 JSONata source from a file
-      --vars OBJECT           Strict JSON object bound as $vars
-      --vars-file PATH        Read strict JSON $vars object from a UTF-8 file
+      --vars OBJECT|@PATH     Strict JSON object bound as $vars
   -r, --raw-output            Emit string results unquoted (raw UTF-8)
   -p, --pretty                Pretty-print JSON output with 2-space indentation
   -n, --null-input            Evaluate once with absent input instead of reading input
@@ -43,8 +42,7 @@ pub enum ErrorPolicy {
 pub struct Args {
     pub expression: String,
     pub files: Vec<PathBuf>,
-    pub vars: Option<String>,
-    pub vars_file: Option<PathBuf>,
+    pub vars: Option<OsString>,
     pub raw_output: bool,
     pub pretty: bool,
     pub null_input: bool,
@@ -67,7 +65,6 @@ impl Args {
             expression: String::new(),
             files: Vec::new(),
             vars: None,
-            vars_file: None,
             raw_output: false,
             pretty: false,
             null_input: false,
@@ -113,7 +110,6 @@ impl Args {
                     flag,
                     "f" | "--from-file"
                         | "--vars"
-                        | "--vars-file"
                         | "--on-error"
                         | "--max-record-bytes"
                         | "--max-output-bytes"
@@ -148,14 +144,7 @@ impl Args {
                         if parsed.vars.is_some() {
                             return Err("--vars may only be specified once".to_owned());
                         }
-                        parsed.vars =
-                            Some(value()?.into_string().map_err(|_| "--vars must be UTF-8")?);
-                    }
-                    "--vars-file" => {
-                        if parsed.vars_file.is_some() {
-                            return Err("--vars-file may only be specified once".to_owned());
-                        }
-                        parsed.vars_file = Some(PathBuf::from(value()?));
+                        parsed.vars = Some(value()?);
                     }
                     "--on-error" => {
                         parsed.on_error = match value()?.to_str() {
@@ -184,9 +173,6 @@ impl Args {
                     break;
                 }
             }
-        }
-        if parsed.vars.is_some() && parsed.vars_file.is_some() {
-            return Err("--vars and --vars-file cannot be combined".to_owned());
         }
         let mut positionals = positionals.into_iter();
         parsed.expression = if let Some(path) = expression_file {
@@ -218,7 +204,7 @@ fn parse_positive_usize(value: Option<OsString>, flag: &str) -> Result<usize, St
 }
 
 // Option prefixes are ASCII, so their byte offsets are also Windows wide offsets.
-fn option_tail(arg: &OsString, start: usize) -> OsString {
+pub fn option_tail(arg: &OsString, start: usize) -> OsString {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::{OsStrExt, OsStringExt};

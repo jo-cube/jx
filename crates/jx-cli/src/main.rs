@@ -59,21 +59,27 @@ fn main() -> ExitCode {
 }
 
 fn compile_options(args: &args::Args) -> Result<jx::CompileOptions, String> {
-    let raw_vars = if let Some(path) = &args.vars_file {
-        Some(
-            fs::read_to_string(path)
-                .map_err(|error| format!("cannot read --vars-file {}: {error}", path.display()))?,
-        )
-    } else {
-        args.vars.clone()
-    };
-    let Some(source) = raw_vars else {
+    let Some(raw) = &args.vars else {
         return Ok(jx::CompileOptions::default());
     };
+    let (source, label) = if raw.as_encoded_bytes().starts_with(b"@") {
+        let path = std::path::PathBuf::from(args::option_tail(raw, 1));
+        let label = format!("--vars @{}", path.display());
+        let source =
+            fs::read_to_string(&path).map_err(|error| format!("cannot read {label}: {error}"))?;
+        (source, label)
+    } else {
+        (
+            raw.clone()
+                .into_string()
+                .map_err(|_| "--vars must be UTF-8")?,
+            "--vars".to_owned(),
+        )
+    };
     let value = jx::OwnedValue::from_json(source.as_bytes())
-        .map_err(|error| format!("$vars input must be a valid JSON object: {error}"))?;
+        .map_err(|error| format!("{label}: $vars input must be a valid JSON object: {error}"))?;
     if value.as_value().value_type() != jx::ValueType::Object {
-        return Err("$vars input must be a JSON object".to_owned());
+        return Err(format!("{label}: $vars input must be a JSON object"));
     }
     Ok(jx::CompileOptions::default().constant_binding("vars", value))
 }

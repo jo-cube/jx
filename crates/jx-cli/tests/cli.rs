@@ -625,7 +625,7 @@ fn slurp_null_input_raw_and_pretty_output() {
 }
 
 #[test]
-fn vars_vars_file_check_and_on_error_skip() {
+fn vars_inline_and_from_file_check_and_on_error_skip() {
     let output = run(
         &["--vars", r#"{"scale":3}"#, "n * $vars.scale"],
         b"{\"n\":4}\n",
@@ -637,8 +637,8 @@ fn vars_vars_file_check_and_on_error_skip() {
     std::fs::write(&vars_path, r#"{"tag":"prod"}"#).unwrap();
     let from_file = run(
         &[
-            "--vars-file",
-            vars_path.to_str().unwrap(),
+            "--vars",
+            &format!("@{}", vars_path.display()),
             "-rn",
             "$vars.tag",
         ],
@@ -647,8 +647,8 @@ fn vars_vars_file_check_and_on_error_skip() {
     let check_ok = run(
         &[
             "--check",
-            "--vars-file",
-            vars_path.to_str().unwrap(),
+            "--vars",
+            &format!("@{}", vars_path.display()),
             "$vars.tag",
         ],
         b"{bad json is never read}",
@@ -661,7 +661,7 @@ fn vars_vars_file_check_and_on_error_skip() {
 
     assert_eq!(run(&["--vars", "[]", "$"], b"{}").status.code(), Some(2));
     assert_eq!(
-        run(&["--vars", "{}", "--vars-file", "x", "$"], b"{}")
+        run(&["--vars", "{}", "--vars", "{}", "$"], b"{}")
             .status
             .code(),
         Some(2)
@@ -734,11 +734,7 @@ fn valued_options_accept_equals_and_short_values_attach() {
         assert_eq!(output.stdout, b"Ada\n");
     }
     let output = run(
-        &[
-            &format!("--vars-file={}", vars.display()),
-            "-nr",
-            "$vars.name",
-        ],
+        &[&format!("--vars=@{}", vars.display()), "-nr", "$vars.name"],
         b"",
     );
     assert!(output.status.success(), "{:?}", output.stderr);
@@ -757,7 +753,6 @@ fn option_errors_name_unknown_options_and_missing_values() {
         "-f",
         "--from-file",
         "--vars",
-        "--vars-file",
         "--on-error",
         "--max-record-bytes",
         "--max-output-bytes",
@@ -773,4 +768,66 @@ fn option_errors_name_unknown_options_and_missing_values() {
     let output = run(&["--pretty=true", "$"], b"");
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("does not take a value"));
+}
+
+#[test]
+fn vars_file_errors_include_the_path_and_usage_status() {
+    let path = std::env::temp_dir().join(format!("jx-vars-errors-{}.json", std::process::id()));
+    let argument = format!("@{}", path.display());
+    for (contents, expected) in [
+        (&b"\xff"[..], "UTF-8"),
+        (&b"{bad}"[..], "valid JSON object"),
+        (&b"[]"[..], "must be a JSON object"),
+    ] {
+        std::fs::write(&path, contents).unwrap();
+        let output = run(&["--check", "--vars", &argument, "$vars"], b"");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(path.to_str().unwrap()), "{error}");
+        assert!(error.contains(expected), "{error}");
+    }
+    std::fs::remove_file(&path).unwrap();
+    let output = run(&["--vars", &argument, "$vars"], b"");
+    assert_eq!(output.status.code(), Some(2));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains(path.to_str().unwrap()) && error.contains("cannot read"),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn attached_paths_preserve_native_filename_bytes() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let root = std::env::temp_dir().join(format!("jx-native-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let source = root.join(OsString::from_vec(if cfg!(target_os = "macos") {
+        "program-é.jsonata".as_bytes().to_vec()
+    } else {
+        b"program-\xff.jsonata".to_vec()
+    }));
+    let vars = root.join(OsString::from_vec(if cfg!(target_os = "macos") {
+        "vars-é.json".as_bytes().to_vec()
+    } else {
+        b"vars-\xff.json".to_vec()
+    }));
+    std::fs::write(&source, "$vars.name").unwrap();
+    std::fs::write(&vars, r#"{"name":"Ada"}"#).unwrap();
+    for prefix in ["-f", "--from-file="] {
+        let mut program = OsString::from(prefix);
+        program.push(&source);
+        let mut binding = OsString::from("--vars=@");
+        binding.push(&vars);
+        let output = Command::new(env!("CARGO_BIN_EXE_jx"))
+            .arg(program)
+            .arg(binding)
+            .arg("-rn")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert_eq!(output.stdout, b"Ada\n");
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }
