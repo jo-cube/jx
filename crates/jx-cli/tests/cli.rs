@@ -677,3 +677,100 @@ fn vars_vars_file_check_and_on_error_skip() {
     let stderr = String::from_utf8(skipped.stderr).unwrap();
     assert!(stderr.contains("line 2:") && stderr.contains("line 3:"));
 }
+
+#[test]
+fn gnu_options_follow_files_and_terminator_keeps_dash_names() {
+    let root = std::env::temp_dir().join(format!("jx-grammar-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let data = root.join("-data.json");
+    let source = root.join("program.jsonata");
+    std::fs::write(&data, r#"{"name":"Ada"}"#).unwrap();
+    std::fs::write(&source, "name").unwrap();
+    let output = run(&["name", data.to_str().unwrap(), "-r"], b"");
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"Ada\n");
+    // -f applies to every positional even when it follows an input file.
+    let output = run(
+        &[data.to_str().unwrap(), "-f", source.to_str().unwrap(), "-r"],
+        b"",
+    );
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"Ada\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_jx"))
+        .current_dir(&root)
+        .args(["name", "-r", "--", "-data.json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"Ada\n");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn valued_options_accept_equals_and_short_values_attach() {
+    let root = std::env::temp_dir().join(format!("jx-equals-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let source = root.join("program.jsonata");
+    let vars = root.join("vars.json");
+    std::fs::write(&source, "$vars.name").unwrap();
+    std::fs::write(&vars, r#"{"name":"Ada"}"#).unwrap();
+    for program in [
+        format!("--expression-file={}", source.display()),
+        format!("-f{}", source.display()),
+    ] {
+        let output = run(
+            &[
+                &program,
+                "--vars={\"name\":\"Ada\"}",
+                "--on-error=fail",
+                "--max-record-bytes=1024",
+                "--max-output-bytes=1024",
+                "--max-work=10000",
+                "-rn",
+            ],
+            b"",
+        );
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert_eq!(output.stdout, b"Ada\n");
+    }
+    let output = run(
+        &[
+            &format!("--vars-file={}", vars.display()),
+            "-nr",
+            "$vars.name",
+        ],
+        b"",
+    );
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"Ada\n");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn option_errors_name_unknown_options_and_missing_values() {
+    for args in [&["$", "--unknown"][..], &["$", "-z"][..], &["$", "-é"][..]] {
+        let output = run(args, b"");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("unknown option:"));
+    }
+    for flag in [
+        "-f",
+        "--expression-file",
+        "--vars",
+        "--vars-file",
+        "--on-error",
+        "--max-record-bytes",
+        "--max-output-bytes",
+        "--max-work",
+    ] {
+        let output = run(&["$", flag], b"");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("requires a value"),
+            "{flag}"
+        );
+    }
+    let output = run(&["--pretty=true", "$"], b"");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("does not take a value"));
+}
