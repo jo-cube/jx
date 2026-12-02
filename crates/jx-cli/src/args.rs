@@ -196,11 +196,38 @@ impl Args {
 }
 
 fn parse_positive_usize(value: Option<OsString>, flag: &str) -> Result<usize, String> {
-    value
-        .and_then(|n| n.into_string().ok())
-        .and_then(|n| n.parse::<usize>().ok())
+    let source = value.and_then(|n| n.into_string().ok()).unwrap_or_default();
+    let (digits, multiplier) = if flag == "--max-work" {
+        (source.as_str(), 1)
+    } else {
+        [
+            ("KiB", 1024usize),
+            ("MiB", 1024 * 1024),
+            ("GiB", 1024 * 1024 * 1024),
+        ]
+        .into_iter()
+        .find_map(|(suffix, multiplier)| {
+            source
+                .strip_suffix(suffix)
+                .map(|digits| (digits, multiplier))
+        })
+        .unwrap_or((source.as_str(), 1))
+    };
+    digits
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_mul(multiplier))
         .filter(|&n| n > 0)
-        .ok_or_else(|| format!("{flag} requires a positive integer"))
+        .ok_or_else(|| {
+            format!(
+                "{flag} requires a positive {}",
+                if flag == "--max-work" {
+                    "integer"
+                } else {
+                    "byte count (bytes, KiB, MiB or GiB)"
+                }
+            )
+        })
 }
 
 // Option prefixes are ASCII, so their byte offsets are also Windows wide offsets.

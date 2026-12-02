@@ -849,3 +849,42 @@ fn short_version_matches_long_version_and_works_after_positionals() {
         assert!(output.stderr.is_empty());
     }
 }
+
+#[test]
+fn size_suffixes_are_binary_and_reject_invalid_or_overflowed_limits() {
+    for suffix in ["KiB", "MiB", "GiB"] {
+        let output = run(
+            &[
+                "--check",
+                &format!("--max-record-bytes=1{suffix}"),
+                &format!("--max-output-bytes=1{suffix}"),
+                "$",
+            ],
+            b"",
+        );
+        assert!(output.status.success(), "{:?}", output.stderr);
+    }
+    for flag in ["--max-record-bytes", "--max-output-bytes"] {
+        for (length, status) in [(1022, 0), (1023, 1)] {
+            let input = format!("\"{}\"\n", "x".repeat(length));
+            let output = run(&[flag, "1KiB", "$"], input.as_bytes());
+            assert_eq!(
+                output.status.code(),
+                Some(status),
+                "{flag}: {:?}",
+                output.stderr
+            );
+        }
+        for invalid in [
+            "1KB".to_owned(),
+            "1kib".to_owned(),
+            "0MiB".to_owned(),
+            format!("{}GiB", usize::MAX),
+        ] {
+            let output = run(&[flag, &invalid, "$"], b"");
+            assert_eq!(output.status.code(), Some(2));
+            assert!(String::from_utf8_lossy(&output.stderr).contains(flag));
+        }
+    }
+    assert_eq!(run(&["--max-work=1KiB", "$"], b"").status.code(), Some(2));
+}
