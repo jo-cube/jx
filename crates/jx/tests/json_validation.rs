@@ -1,3 +1,5 @@
+#[path = "support/compact.rs"]
+mod compact;
 use jx::{ErrorKind, MAX_DEPTH, validate};
 use std::io::{self, Write};
 
@@ -329,6 +331,10 @@ fn writer_errors_leave_only_the_correct_prefix() {
             br#""a\"\\ scalar with spaces""#,
         ),
         (b" -0.00e+02 ", b"-0.00e+02"),
+        (
+            br#"{"a":[1,2],"s":" x \" y"}"#,
+            br#"{"a":[1,2],"s":" x \" y"}"#,
+        ),
     ] {
         for limit in 0..expected.len() {
             let mut sink = FailAfter {
@@ -342,6 +348,47 @@ fn writer_errors_leave_only_the_correct_prefix() {
                     .is_err()
             );
             assert_eq!(sink.bytes, &expected[..limit]);
+        }
+    }
+}
+
+#[test]
+fn compact_containers_and_captured_fragments_preserve_spelling() {
+    let compact =
+        r#"{"text":" space \" \t ","nested":[{"n":-0.00e+02},[],{}],"escape":"\ud800\/"}"#;
+    let spaced = "{ \t\r\n \"text\" : \" space \\\" \\t \", \"nested\" : [ { \"n\" : -0.00e+02 }, [ ], { } ], \"escape\" : \"\\ud800\\/\" }";
+    for input in [compact, spaced] {
+        compact::check(input.as_bytes());
+        let mut bytes = Vec::new();
+        validate(input.as_bytes())
+            .unwrap()
+            .write_compact(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, compact.as_bytes());
+        let wrapper = format!(" {{ \"value\" : {input}, \"tail\" : [ 1, 2 ] }} ");
+        let raw = validate(wrapper.as_bytes()).unwrap();
+        let value = jx::Value::Raw(raw).get("value").unwrap();
+        let mut bytes = Vec::new();
+        value.write_compact(&mut bytes).unwrap();
+        assert_eq!(bytes, compact.as_bytes());
+        for source in ["value", "{'keep':value}"] {
+            let expression = jx::compile(source).unwrap();
+            for validated in [false, true] {
+                let result = if validated {
+                    expression.evaluate_validated(raw)
+                } else {
+                    expression.evaluate(wrapper.as_bytes())
+                };
+                let value = result.unwrap().single().unwrap().unwrap();
+                let value = if source == "value" {
+                    value
+                } else {
+                    value.get("keep").unwrap()
+                };
+                let mut bytes = Vec::new();
+                value.write_compact(&mut bytes).unwrap();
+                assert_eq!(bytes, compact.as_bytes());
+            }
         }
     }
 }

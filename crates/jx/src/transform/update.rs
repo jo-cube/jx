@@ -4,7 +4,8 @@ pub(super) fn key_value<'e, 'i>(object: &Value<'e, 'i>, body: &str) -> Value<'e,
         _ if object.as_raw().is_some() => {
             let raw = object.as_raw().unwrap();
             let at = body.as_ptr() as usize - raw.as_bytes().as_ptr() as usize;
-            Value::Raw(crate::RawJson(&raw.as_str()[at - 1..at + body.len() + 1]))
+            let text = &raw.as_str()[at - 1..at + body.len() + 1];
+            Value::Raw(crate::RawJson(true, text))
         }
         Value::Copied(copy) => key_value(&copy.source, body),
         Value::Object(object) => object
@@ -22,7 +23,7 @@ pub(super) fn key_value<'e, 'i>(object: &Value<'e, 'i>, body: &str) -> Value<'e,
                 .iter()
                 .find(|(k, _)| &k[1..k.len() - 1] == body)
                 .unwrap();
-            Value::StringLiteral(crate::RawJson(key))
+            Value::StringLiteral(crate::RawJson(true, key))
         }
         _ => unreachable!("object key"),
     }

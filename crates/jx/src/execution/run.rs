@@ -259,7 +259,7 @@ impl Program {
                     Literal::Null => Cell::Value(Value::Null),
                     Literal::Boolean(b) => Cell::Value(Value::Boolean(*b)),
                     Literal::Number(n) => Cell::Value(Value::Number(*n)),
-                    Literal::String(s) => Cell::Value(Value::StringLiteral(RawJson(s))),
+                    Literal::String(s) => Cell::Value(Value::StringLiteral(RawJson(true, s))),
                     Literal::Data(d) => match &***d {
                         Data::Missing => Cell::Missing,
                         _ => Cell::Value(d.value()),
@@ -387,7 +387,7 @@ impl Program {
                             if let Some(scope) = controlled {
                                 scope.arguments(&[Some(value.clone())], offset)?;
                             }
-                            values.push((Value::StringLiteral(RawJson(key)), value));
+                            values.push((Value::StringLiteral(RawJson(true, key)), value));
                         }
                     }
                     Cell::Value(Value::object(values)?)

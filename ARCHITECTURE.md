@@ -58,6 +58,9 @@ strings or aggregate names.
 ## Borrowing, contexts and calls
 
 Raw JSON tokens retain their original spelling until computation requires a scalar.
+Validation records whether text contains whitespace outside strings. Borrowed
+fragments inherit compactness, allowing serialization to copy compact containers
+directly; other containers use the whitespace-removing cursor.
 Input views carry borrowed fragments and demand-sized provenance. Byte/base identity
 checks guard field offsets across lexical aliases, arguments, closures, nested
 programs and ancestor contexts. Unknown origins navigate their actual values.

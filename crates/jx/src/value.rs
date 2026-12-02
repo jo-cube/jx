@@ -88,7 +88,7 @@ impl<'i> Value<'_, 'i> {
 
             Self::InputView(view) => Some(view.raw()),
             Self::StringLiteral(raw) => Some(*raw),
-            Self::String(value) => Some(RawJson(&value.json)),
+            Self::String(value) => Some(RawJson(true, &value.json)),
             _ => None,
         }
     }

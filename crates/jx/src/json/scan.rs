@@ -31,7 +31,11 @@ pub(crate) fn select<'a, 'path>(
     let text = std::str::from_utf8(input).map_err(|error| {
         Error::new(ErrorKind::InvalidJson, error.valid_up_to(), "invalid UTF-8")
     })?;
-    let mut scanner = Scanner::<false> { text, at: 0 };
+    let mut scanner = Scanner::<false> {
+        text,
+        at: 0,
+        compact: true,
+    };
     scanner.space();
     let selected = scanner.value(0, Some(fields))?;
     scanner.space();
@@ -46,18 +50,22 @@ pub(crate) fn capture_schema<'a>(
     input: &'a [u8],
     schema: &crate::execution::acquisition::Schema,
     spans: &mut [crate::execution::acquisition::Span],
-) -> Result<&'a str, Error> {
+) -> Result<RawJson<'a>, Error> {
     let text = std::str::from_utf8(input)
         .map_err(|e| Error::new(ErrorKind::InvalidJson, e.valid_up_to(), "invalid UTF-8"))?;
     spans.fill(Default::default());
-    let mut scanner = Scanner::<false> { text, at: 0 };
+    let mut scanner = Scanner::<false> {
+        text,
+        at: 0,
+        compact: true,
+    };
     scanner.space();
     scanner.schema_value(0, 0, schema, spans)?;
     scanner.space();
     if scanner.at != text.len() {
         return Err(scanner.error("trailing content after JSON value").into());
     }
-    Ok(text)
+    Ok(RawJson(scanner.compact, text))
 }
 
 pub(crate) fn schema_each<'i, E>(
@@ -69,6 +77,7 @@ pub(crate) fn schema_each<'i, E>(
     let mut scanner = Scanner::<true> {
         text: raw.as_str(),
         at: 1,
+        compact: raw.0,
     };
     scanner.space();
     let mut index = 0;
@@ -93,6 +102,7 @@ pub(crate) fn ranges_each<'i, E>(
     Scanner::<true> {
         text: raw.as_str(),
         at: 0,
+        compact: raw.0,
     }
     .ranges(ranges, |scanner, index| emit(scanner.raw_value(), index))
 }
@@ -107,6 +117,7 @@ pub(crate) fn schema_ranges_each<'i, E>(
     Scanner::<true> {
         text: raw.as_str(),
         at: 0,
+        compact: raw.0,
     }
     .ranges(ranges, |scanner, index| {
         scanner
@@ -124,6 +135,7 @@ pub(crate) fn capture_schema_validated(
     Scanner::<true> {
         text: raw.as_str(),
         at: 0,
+        compact: raw.0,
     }
     .schema_value(0, 0, schema, spans)
     .expect("validated value");
@@ -132,6 +144,7 @@ pub(crate) fn capture_schema_validated(
 struct Scanner<'a, const VALIDATED: bool> {
     text: &'a str,
     at: usize,
+    compact: bool,
 }
 
 impl<'a, const VALIDATED: bool> Scanner<'a, VALIDATED> {
@@ -211,7 +224,7 @@ impl<'a, const VALIDATED: bool> Scanner<'a, VALIDATED> {
                 self.open(depth)?;
                 self.array(depth + 1)?;
                 if let Some(fields) = remaining {
-                    Selection::Array(RawJson(&self.text[start..self.at]), fields)
+                    Selection::Array(RawJson(self.compact, &self.text[start..self.at]), fields)
                 } else {
                     Selection::Missing
                 }
@@ -239,7 +252,8 @@ impl<'a, const VALIDATED: bool> Scanner<'a, VALIDATED> {
             _ => return Err(self.error("expected a JSON value")),
         };
         if path.is_some_and(<[Box<str>]>::is_empty) {
-            Ok(Selection::Value(RawJson(&self.text[start..self.at])))
+            let raw = RawJson(self.compact, &self.text[start..self.at]);
+            Ok(Selection::Value(raw))
         } else {
             Ok(selection)
         }
@@ -437,6 +451,7 @@ impl<'a, const VALIDATED: bool> Scanner<'a, VALIDATED> {
     fn space(&mut self) {
         while matches!(self.byte(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
             self.at += 1;
+            self.compact = false;
         }
     }
 
@@ -549,7 +564,7 @@ impl<'a, const VALIDATED: bool> Scanner<'a, VALIDATED> {
                 }
             }
         }
-        RawJson(&self.text[start..self.at])
+        RawJson(self.compact, &self.text[start..self.at])
     }
 }
 
@@ -581,8 +596,9 @@ impl<'a> RawJson<'a> {
         debug_assert!(self.is_array());
         Elements {
             scanner: Scanner::<true> {
-                text: self.0,
+                text: self.1,
                 at: 1,
+                compact: self.0,
             },
         }
     }
@@ -594,8 +610,9 @@ impl<'a> RawJson<'a> {
         mut output: impl FnMut(Self) -> Result<(), E>,
     ) -> Result<(), E> {
         let mut scanner = Scanner::<true> {
-            text: self.0,
+            text: self.1,
             at: 0,
+            compact: self.0,
         };
         loop {
             scanner.space();
@@ -609,8 +626,9 @@ impl<'a> RawJson<'a> {
 
     pub(crate) fn select<'path>(self, fields: &'path [Box<str>]) -> Selection<'a, 'path> {
         Scanner::<true> {
-            text: self.0,
+            text: self.1,
             at: 0,
+            compact: self.0,
         }
         .value(0, Some(fields))
         .expect("validated subtree")
@@ -621,15 +639,16 @@ impl<'a> RawJson<'a> {
             return None;
         }
         let mut scanner = Scanner::<true> {
-            text: self.0,
+            text: self.1,
             at: 1,
+            compact: self.0,
         };
         let mut selected = None;
         scanner.space();
         while scanner.byte() != Some(b'}') {
             let start = scanner.at + 1;
             scanner.string().expect("validated key");
-            let matches = string::matches(&self.0[start..scanner.at - 1], name);
+            let matches = string::matches(&self.1[start..scanner.at - 1], name);
             scanner.space();
             scanner.at += 1; // validated ':'
             scanner.space();
@@ -675,8 +694,9 @@ impl<'a> RawJson<'a> {
         debug_assert_eq!(self.as_bytes()[0], b'{');
         Members {
             scanner: Scanner::<true> {
-                text: self.0,
+                text: self.1,
                 at: 1,
+                compact: self.0,
             },
         }
     }
@@ -688,12 +708,13 @@ pub(super) fn write_compact(
     mut output: impl std::io::Write,
 ) -> std::io::Result<()> {
     let bytes = raw.as_bytes();
-    if !matches!(bytes[0], b'{' | b'[') {
+    if raw.0 || !matches!(bytes[0], b'{' | b'[') {
         return output.write_all(bytes);
     }
     let mut scanner = Scanner::<true> {
         text: raw.as_str(),
         at: 0,
+        compact: raw.0,
     };
     let mut start = 0;
     while scanner.at < bytes.len() {

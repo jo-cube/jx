@@ -81,7 +81,7 @@ impl<'e> InputPlan<'e> {
         let mut workspace = Workspace::default();
         self.template.prepare_validated(raw, &mut workspace);
         PreparedInput {
-            text: raw.as_str(),
+            text: raw,
             workspace: WorkspaceRef::Owned(workspace),
             plan: self,
             raw,
@@ -95,7 +95,7 @@ impl<'e> InputPlan<'e> {
     ) -> PreparedInput<'p, 'e, 'i> {
         self.template.prepare_validated(raw, workspace);
         PreparedInput {
-            text: raw.as_str(),
+            text: raw,
             workspace: WorkspaceRef::Borrowed(workspace),
             plan: self,
             raw,
@@ -116,7 +116,7 @@ impl WorkspaceRef<'_> {
 }
 /// Borrowed input and query-sized offsets. Results borrow code/input, never scratch.
 pub struct PreparedInput<'p, 'e, 'i> {
-    text: &'i str,
+    text: RawJson<'i>,
     workspace: WorkspaceRef<'p>,
     plan: &'p InputPlan<'e>,
     raw: RawJson<'i>,

@@ -611,11 +611,11 @@ fn scalar_cse_does_not_elide_function_valued_pattern_effects() {
             focus: Some(
                 Value::object(vec![
                     (
-                        Value::StringLiteral(crate::RawJson("\"s\"")),
-                        Value::StringLiteral(crate::RawJson("\"abc\"")),
+                        Value::StringLiteral(crate::RawJson(true, "\"s\"")),
+                        Value::StringLiteral(crate::RawJson(true, "\"abc\"")),
                     ),
                     (
-                        Value::StringLiteral(crate::RawJson("\"p\"")),
+                        Value::StringLiteral(crate::RawJson(true, "\"p\"")),
                         pattern.value(),
                     ),
                 ])
@@ -1174,7 +1174,7 @@ fn nested_rows_with_one_schema_keep_distinct_input_views() {
     crate::json::capture_schema_validated(inner, &schema, &mut b);
     let parent = Input::Raw(None);
     let first = acquisition::Prepared {
-        text: outer.as_str(),
+        text: outer,
         schema: &schema,
         spans: &a,
         bindings: &[],
@@ -1186,7 +1186,7 @@ fn nested_rows_with_one_schema_keep_distinct_input_views() {
     };
     let retained = input.restore(Some(Value::Raw(outer)));
     let second = acquisition::Prepared {
-        text: inner.as_str(),
+        text: inner,
         schema: &schema,
         spans: &b,
         bindings: &[],

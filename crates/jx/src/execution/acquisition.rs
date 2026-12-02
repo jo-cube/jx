@@ -963,11 +963,11 @@ impl InputTemplate {
     ) -> Prepared<'i, 's> {
         workspace.resize(self.schema.nodes.len());
         crate::json::capture_schema_validated(raw, &self.schema, workspace.slots());
-        self.document(raw.as_str(), workspace)
+        self.document(raw, workspace)
     }
     pub(crate) fn document<'i, 's>(
         &'s self,
-        text: &'i str,
+        text: RawJson<'i>,
         workspace: &'s Workspace,
     ) -> Prepared<'i, 's> {
         Prepared {
@@ -1049,7 +1049,7 @@ impl Acquisition {
 }
 #[derive(Debug)]
 pub struct Prepared<'i, 's> {
-    pub(crate) text: &'i str,
+    pub(crate) text: RawJson<'i>,
     pub(crate) schema: &'s Schema,
     pub(crate) spans: &'s [Span],
     pub(crate) bindings: &'s [super::bindings::Bound],
@@ -1061,7 +1061,8 @@ impl<'i> Prepared<'i, '_> {
     }
     pub(crate) fn at(&self, id: usize) -> Option<RawJson<'i>> {
         let span = self.spans[id];
-        (span.end > span.start).then(|| RawJson(&self.text[span.start..span.end]))
+        (span.end > span.start)
+            .then(|| RawJson(self.text.0, &self.text.as_str()[span.start..span.end]))
     }
 }
 
@@ -1071,7 +1072,7 @@ impl<'i> Prepared<'i, '_> {
 pub(super) enum Snapshot<'i> {
     Raw(Option<RawJson<'i>>),
     Captured {
-        text: &'i str,
+        text: RawJson<'i>,
         schema: Arc<Schema>,
         spans: Box<[Span]>,
         bindings: Arc<[super::bindings::Bound]>,
@@ -1086,7 +1087,7 @@ impl<'i> Snapshot<'i> {
                 spans,
                 bindings,
             } => Some(Prepared {
-                text,
+                text: *text,
                 schema,
                 spans,
                 bindings,

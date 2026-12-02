@@ -111,7 +111,7 @@ impl Builtin {
                 ))),
                 value if value.is_object() => crate::lookup::values(
                     Some(value),
-                    Some(Value::StringLiteral(crate::RawJson("\"length\""))),
+                    Some(Value::StringLiteral(crate::RawJson(true, "\"length\""))),
                     offset,
                 ),
                 _ => Ok(Operand::Missing),

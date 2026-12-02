@@ -1,3 +1,5 @@
+#[path = "support/compact.rs"]
+mod compact;
 use serde_json::Value;
 use std::{collections::BTreeSet, fs, path::Path};
 
@@ -74,6 +76,7 @@ fn pinned_upstream_groups_have_explicit_expected_outcomes() {
             "supported" => {
                 counts[0] += 1;
                 let input = input_bytes(&root, case, file, index);
+                compact::check(&input);
                 let mut values: Vec<Value> = Vec::new();
                 compiled
                     .unwrap_or_else(|error| panic!("{id}: {source}: {error}"))

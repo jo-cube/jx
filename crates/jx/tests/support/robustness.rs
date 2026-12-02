@@ -1,3 +1,5 @@
+#[path = "compact.rs"]
+mod compact;
 use jx::{Error, EvaluationOptions, Limits};
 use std::io::{self, Write};
 
@@ -60,6 +62,7 @@ pub fn exercise(bytes: &[u8]) {
         let _ = jx::compile(source);
     }
     let bytes = &bytes[..bytes.len().min(16 * 1024)];
+    compact::check(bytes);
     let expected = jx::validate(bytes).err();
     let selector = bytes.iter().fold(0usize, |hash, &byte| {
         hash.wrapping_mul(31).wrapping_add(byte as usize)

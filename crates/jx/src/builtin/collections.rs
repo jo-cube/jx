@@ -45,7 +45,7 @@ pub(super) fn call<'e, 'i>(
                 value if value.string_body().is_some() => r#""string""#,
                 _ => r#""object""#,
             };
-            Some(Value::StringLiteral(crate::RawJson(name)))
+            Some(Value::StringLiteral(crate::RawJson(true, name)))
         }
         Library::Reverse => {
             let mut values: Vec<_> = items(value).collect();

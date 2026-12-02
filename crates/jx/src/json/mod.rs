@@ -8,16 +8,24 @@ pub(crate) use scan::{Elements, Members, Selection, select};
 
 /// A validated JSON value borrowing its original UTF-8 encoding.
 /// Arrays here are JSON values, not JSONata result sequences.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RawJson<'a>(pub(crate) &'a str);
+// Compactness is certified; packing keeps runtime values from growing.
+#[derive(Clone, Copy, Debug, Eq)]
+#[repr(C, packed)]
+pub struct RawJson<'a>(pub(crate) bool, pub(crate) &'a str);
+
+impl PartialEq for RawJson<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
 
 impl<'a> RawJson<'a> {
     pub fn as_bytes(self) -> &'a [u8] {
-        self.0.as_bytes()
+        self.1.as_bytes()
     }
 
     pub fn as_str(self) -> &'a str {
-        self.0
+        self.1
     }
 
     /// Remove only whitespace outside strings; preserve number and escape spelling.

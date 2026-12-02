@@ -23,7 +23,7 @@ pub(crate) fn string<'e, 'i>(
         _ => None,
     };
     if let Some(literal) = literal {
-        return Ok(Some(Value::StringLiteral(RawJson(literal))));
+        return Ok(Some(Value::StringLiteral(RawJson(true, literal))));
     }
     let mut text = String::new();
     write_json(&value, &mut text, pretty, 0, offset)?;
@@ -38,7 +38,7 @@ pub(crate) fn concat<'e, 'i>(
     let left = string(left, false, offset)?;
     let right = string(right, false, offset)?;
     match (left, right) {
-        (None, None) => Ok(Value::StringLiteral(RawJson(r#""""#))),
+        (None, None) => Ok(Value::StringLiteral(RawJson(true, r#""""#))),
         (Some(value), None) | (None, Some(value)) => Ok(value),
         (Some(left), Some(right)) => {
             let left_body = left.string_body().unwrap();

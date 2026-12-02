@@ -207,3 +207,35 @@ fn long_strings_preserve_escaped_and_nested_subtree_boundaries() {
         }
     }
 }
+
+#[test]
+fn compactness_follows_borrowed_fragments_without_affecting_equality() {
+    let input = br#"{"value":{"s":" spaces \" and \t ","n":[1,2]},"rows":[{"n":1}]}"#;
+    let raw = crate::validate(input).unwrap();
+    assert!(raw.0);
+    assert!(raw.field("value").unwrap().0);
+    assert!(raw.members().all(|(_, value)| value.0));
+    assert!(raw.field("rows").unwrap().elements().all(|value| value.0));
+    assert!(matches!(raw.select(&[Box::from("value")]), Selection::Value(value) if value.0));
+    let padded = [b" ".as_slice(), input].concat();
+    let padded = crate::validate(&padded).unwrap();
+    assert!(!padded.0);
+    assert_eq!(raw, padded);
+    assert_eq!(raw.field("value"), padded.field("value"));
+    let expressions = [
+        crate::compile("value").unwrap(),
+        crate::compile("{'keep':value}").unwrap(),
+    ];
+    let plan = crate::InputPlan::new(&expressions);
+    for prepared in [plan.prepare(input).unwrap(), plan.prepare_validated(raw)] {
+        assert!(prepared.as_raw().0);
+        let value = prepared.evaluate(0).unwrap().single().unwrap().unwrap();
+        assert!(value.as_raw().unwrap().0);
+        let object = prepared.evaluate(1).unwrap().single().unwrap().unwrap();
+        assert!(object.get("keep").unwrap().as_raw().unwrap().0);
+    }
+    let spaced = br#"{"value":{ "n" : [ 1, 2 ] }}"#;
+    let raw = crate::validate(spaced).unwrap();
+    assert!(!raw.0);
+    assert!(!raw.field("value").unwrap().0);
+}

@@ -150,7 +150,7 @@ impl Data {
             Self::Null => Value::Null,
             Self::Boolean(b) => Value::Boolean(*b),
             Self::Number(n) => Value::Number(*n),
-            Self::String(s) => Value::StringLiteral(RawJson(s)),
+            Self::String(s) => Value::StringLiteral(RawJson(true, s)),
             Self::Array(..) | Self::Object { .. } => Value::Constant(ConstantValue {
                 data: self,
                 identity: identity.cloned().unwrap_or_else(|| Rc::new(())),
