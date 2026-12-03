@@ -34,6 +34,8 @@ pub struct Config {
     pub work: Option<usize>,
     pub raw_output: bool,
     pub pretty: bool,
+    /// Flush after each record's results instead of when the buffer fills.
+    pub unbuffered: bool,
     pub on_error: ErrorPolicy,
 }
 
@@ -284,6 +286,9 @@ pub fn run_records(
             }
             Err(error) => return Err(error),
         }
+        if config.unbuffered {
+            output.flush()?;
+        }
     }
     Ok(())
 }
@@ -347,6 +352,7 @@ mod tests {
             work: None,
             raw_output: false,
             pretty: false,
+            unbuffered: false,
             on_error: ErrorPolicy::Fail,
         }
     }

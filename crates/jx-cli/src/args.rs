@@ -16,6 +16,7 @@ Input:
 Output:
   -r, --raw-output           Write string results without quotes
       --pretty               Indent JSON with 2 spaces
+      --unbuffered           Flush output after each input value
   -e, --exit-status          Status from the last result: 1 false/null, 4 none
 
 Errors and limits:
@@ -46,6 +47,7 @@ pub struct Args {
     pub vars: Option<OsString>,
     pub raw_output: bool,
     pub pretty: bool,
+    pub unbuffered: bool,
     pub null_input: bool,
     pub slurp: bool,
     pub check: bool,
@@ -70,6 +72,7 @@ impl Args {
             vars: None,
             raw_output: false,
             pretty: false,
+            unbuffered: false,
             null_input: false,
             slurp: false,
             check: false,
@@ -137,6 +140,7 @@ impl Args {
                     }
                     "r" | "--raw-output" => parsed.raw_output = true,
                     "--pretty" => parsed.pretty = true,
+                    "--unbuffered" => parsed.unbuffered = true,
                     "n" | "--null-input" => parsed.null_input = true,
                     "s" | "--slurp" => parsed.slurp = true,
                     "--check" => parsed.check = true,

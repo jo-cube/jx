@@ -47,6 +47,7 @@ fn expanding_blocks_deliver_bounded_chunks() {
         work: None,
         raw_output: false,
         pretty: false,
+        unbuffered: false,
         on_error: crate::args::ErrorPolicy::Fail,
     };
     // Exercise both expansion across many records and a single oversized write.
@@ -94,6 +95,7 @@ fn auto_keeps_an_input_fitting_one_block_on_the_calling_thread() {
         work: None,
         raw_output: false,
         pretty: false,
+        unbuffered: false,
         on_error: crate::args::ErrorPolicy::Fail,
     };
     for size in [0, 16, BLOCK_BYTES] {
@@ -151,6 +153,7 @@ fn auto_with_one_worker_flushes_each_block_before_a_paused_producer_resumes() {
         work: None,
         raw_output: false,
         pretty: false,
+        unbuffered: false,
         on_error: crate::args::ErrorPolicy::Fail,
     };
     let (resume, paused) = mpsc::channel();

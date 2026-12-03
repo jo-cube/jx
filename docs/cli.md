@@ -82,6 +82,7 @@ retained engine values can require additional memory.
 | `--vars OBJECT\|@PATH` | Strict JSON object bound as `$vars`; `@PATH` reads a UTF-8 file |
 | `-r`, `--raw-output` | Emit string results as unquoted UTF-8 text |
 | `--pretty` | Pretty-print JSON output with 2-space indentation |
+| `--unbuffered` | Flush output after each input value's results |
 | `-n`, `--null-input` | Evaluate once with absent input instead of reading input |
 | `-s`, `--slurp` | Read all input JSON values into a single JSON array |
 | `-e`, `--exit-status` | Set status from the last result written |
@@ -110,7 +111,9 @@ in one reader block stays sequential with `auto`, and with one worker `auto` nev
 starts a pool. Except with `--threads 1`, output is flushed as each block finishes, so
 a paused producer still sees earlier results. `--threads 1` uses sequential processing
 without extra threads and flushes when its output buffer fills or the input ends.
-`-n`, `-s`, and `--check` ignore `--threads`.
+`--unbuffered` flushes after each input value in every mode, for live streams such as
+`tail -f events.ndjson | jx --unbuffered 'level' | consumer`; it costs one write per
+value. `-n`, `-s`, and `--check` ignore `--threads`.
 
 The reader hands off owned blocks of complete records, retaining a partial record
 for its next read. Workers validate, evaluate, and serialize with private scratch;

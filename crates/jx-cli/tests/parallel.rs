@@ -163,9 +163,15 @@ fn block_crossings_and_multiple_sources_keep_global_order() {
 
 #[test]
 fn a_paused_pipe_delivers_before_eof_and_a_closed_output_exits() {
-    for (closed, threads) in [(false, "2"), (true, "2"), (false, "auto"), (true, "auto")] {
+    let modes: [&[&str]; 3] = [
+        &["--threads=2"],
+        &["--threads=auto"],
+        &["--threads=1", "--unbuffered"],
+    ];
+    for (closed, mode) in modes.iter().flat_map(|mode| [(false, mode), (true, mode)]) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_jx"))
-            .args(["$", "--threads", threads])
+            .arg("$")
+            .args(*mode)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
