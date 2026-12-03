@@ -7,14 +7,18 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Default)]
 pub(crate) struct Schema {
-    pub nodes: Vec<Node>,
+    pub nodes: Box<[Node]>,
+    lookup: Box<[KeyLookup]>,
 }
 #[derive(Debug)]
 pub(crate) struct Node {
     pub children: Box<[(Box<str>, usize)]>,
-    lookup: Box<[(usize, u64, usize)]>,
-    lengths: u64,
     pub end: usize,
+}
+#[derive(Debug, Default)]
+struct KeyLookup {
+    entries: Box<[(usize, u64, usize)]>,
+    lengths: u64,
 }
 #[derive(Default)]
 struct Builder {
@@ -34,39 +38,44 @@ impl Schema {
                 at = at.children.entry(name).or_default();
             }
         }
-        fn flatten(b: Builder, nodes: &mut Vec<Node>) -> usize {
+        fn flatten(b: Builder, nodes: &mut Vec<Node>, lookup: &mut Vec<KeyLookup>) -> usize {
             let id = nodes.len();
             nodes.push(Node {
                 children: Box::new([]),
-                lookup: Box::new([]),
-                lengths: 0,
                 end: 0,
             });
+            lookup.push(KeyLookup::default());
             let children: Box<[(Box<str>, usize)]> = b
                 .children
                 .into_iter()
-                .map(|(name, child)| (name.into_boxed_str(), flatten(child, nodes)))
+                .map(|(name, child)| (name.into_boxed_str(), flatten(child, nodes, lookup)))
                 .collect();
-            let mut lookup = children
+            let mut entries = children
                 .iter()
                 .enumerate()
                 .map(|(i, (name, _))| (name.len(), key_prefix(name), i))
                 .collect::<Vec<_>>();
-            lookup.sort_unstable();
+            entries.sort_unstable();
             let lengths = children
                 .iter()
                 .fold(0, |mask, (name, _)| mask | (1 << name.len().min(63)));
+            lookup[id] = KeyLookup {
+                entries: entries.into_boxed_slice(),
+                lengths,
+            };
             nodes[id] = Node {
                 children,
-                lookup: lookup.into_boxed_slice(),
-                lengths,
                 end: nodes.len(),
             };
             id
         }
         let mut nodes = Vec::new();
-        flatten(root, &mut nodes);
-        Self { nodes }
+        let mut lookup = Vec::new();
+        flatten(root, &mut nodes, &mut lookup);
+        Self {
+            nodes: nodes.into_boxed_slice(),
+            lookup: lookup.into_boxed_slice(),
+        }
     }
     pub fn child(&self, id: usize, name: &str) -> Option<usize> {
         let node = &self.nodes[id];
@@ -74,7 +83,8 @@ impl Schema {
         if let [(key, child)] = children.as_ref() {
             return (key.as_ref() == name).then_some(*child);
         }
-        if node.lengths & (1 << name.len().min(63)) == 0 {
+        let lookup = &self.lookup[id];
+        if lookup.lengths & (1 << name.len().min(63)) == 0 {
             return None;
         }
         let signature = (name.len(), key_prefix(name));
@@ -82,13 +92,13 @@ impl Schema {
             let (key, child) = &children[i];
             ((len, prefix) == signature && key.as_ref() == name).then_some(*child)
         };
-        if node.lookup.len() <= 4 {
-            return node.lookup.iter().find_map(matched);
+        if lookup.entries.len() <= 4 {
+            return lookup.entries.iter().find_map(matched);
         }
-        let start = node
-            .lookup
+        let start = lookup
+            .entries
             .partition_point(|&(len, prefix, _)| (len, prefix) < signature);
-        node.lookup[start..]
+        lookup.entries[start..]
             .iter()
             .take_while(|&&(len, prefix, _)| (len, prefix) == signature)
             .find_map(matched)

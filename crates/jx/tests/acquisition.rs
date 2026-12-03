@@ -194,3 +194,32 @@ fn demanded_keys_match_exactly_across_schema_sizes() {
         assert_eq!(out, b"{}", "{source}");
     }
 }
+
+#[test]
+fn nested_demanded_keys_keep_independent_lookup_tables() {
+    let expression =
+        jx::compile("{'p':left.price,'q':left.qty,'s':right.sku,'r':right.qty,'t':tail}").unwrap();
+    let plan = jx::InputPlan::new([&expression]);
+    let mut workspace = jx::execution::Workspace::default();
+    for (input, expected) in [
+        (
+            br#"{"left":{"price":1,"qty":2},"right":{"sku":"old","qty":4,"\u0073ku":"new"},"tail":5,"left":{"qty":3}}"#.as_slice(),
+            serde_json::json!({"q":3,"s":"new","r":4,"t":5}),
+        ),
+        (
+            br#"{"right":{"qty":8},"left":{"price":7},"tail":9}"#,
+            serde_json::json!({"p":7,"r":8,"t":9}),
+        ),
+    ] {
+        for validated in [false, true] {
+            let prepared = if validated {
+                plan.prepare_validated_with_workspace(jx::validate(input).unwrap(), &mut workspace)
+            } else {
+                plan.prepare_with_workspace(input, &mut workspace).unwrap()
+            };
+            let mut out = Vec::new();
+            assert!(prepared.write_json(0, &mut out).unwrap());
+            assert_eq!(serde_json::from_slice::<Value>(&out).unwrap(), expected);
+        }
+    }
+}
