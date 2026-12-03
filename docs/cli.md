@@ -106,8 +106,11 @@ Sizes accept plain bytes or the case-sensitive binary suffixes `KiB`, `MiB`, and
 
 `--threads` defaults to `auto`: available parallelism minus two, with at least one
 worker. The count covers workers; the reader and writer are extra. Input that fits
-in one reader block stays sequential with `auto`. `--threads 1` uses sequential
-processing without extra threads. `-n`, `-s`, and `--check` ignore `--threads`.
+in one reader block stays sequential with `auto`, and with one worker `auto` never
+starts a pool. Except with `--threads 1`, output is flushed as each block finishes, so
+a paused producer still sees earlier results. `--threads 1` uses sequential processing
+without extra threads and flushes when its output buffer fills or the input ends.
+`-n`, `-s`, and `--check` ignore `--threads`.
 
 The reader hands off owned blocks of complete records, retaining a partial record
 for its next read. Workers validate, evaluate, and serialize with private scratch;

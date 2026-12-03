@@ -41,18 +41,43 @@ pub fn run(
     source: &str,
     threads: Option<usize>,
 ) -> io::Result<()> {
-    let auto = threads.is_none();
-    let threads = threads.unwrap_or_else(|| {
+    let workers = threads.unwrap_or_else(|| {
         thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2).max(1))
     });
-    if threads == 1 {
+    run_workers(
+        reader,
+        output,
+        expression,
+        buffers,
+        config,
+        source,
+        workers,
+        threads.is_none(),
+    )
+}
+
+/// `auto` evaluates on the calling thread and flushes each block until the
+/// input outgrows one block, so a paused producer sees its output whatever
+/// the worker count. With one worker it never starts a pool.
+#[allow(clippy::too_many_arguments)]
+fn run_workers(
+    reader: impl Read + Send + 'static,
+    output: &mut impl Write,
+    expression: &jx::Expression,
+    buffers: &mut Buffers,
+    config: &Config,
+    source: &str,
+    threads: usize,
+    auto: bool,
+) -> io::Result<()> {
+    if threads == 1 && !auto {
         return stream::run(reader, output, expression, buffers, config, source);
     }
     let mut records = Records::new(reader, config.record_bytes);
     let mut pending = None;
     if auto {
         while let Some(block) = records.next_block()? {
-            if records.read_bytes > BLOCK_BYTES {
+            if threads > 1 && records.read_bytes > BLOCK_BYTES {
                 pending = Some(block);
                 break;
             }

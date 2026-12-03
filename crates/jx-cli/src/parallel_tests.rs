@@ -113,3 +113,62 @@ fn auto_keeps_an_input_fitting_one_block_on_the_calling_thread() {
         assert_eq!(output, input);
     }
 }
+
+#[test]
+fn auto_with_one_worker_flushes_each_block_before_a_paused_producer_resumes() {
+    // Yields one record, then blocks until the test has seen its output.
+    struct PausedReader(Option<&'static [u8]>, mpsc::Receiver<()>);
+    impl Read for PausedReader {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            match self.0.take() {
+                Some(chunk) => {
+                    bytes[..chunk.len()].copy_from_slice(chunk);
+                    Ok(chunk.len())
+                }
+                None => {
+                    let _ = self.1.recv();
+                    Ok(0)
+                }
+            }
+        }
+    }
+    struct Flushed(Vec<u8>, mpsc::Sender<Vec<u8>>);
+    impl Write for Flushed {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            if !self.0.is_empty() {
+                let _ = self.1.send(std::mem::take(&mut self.0));
+            }
+            Ok(())
+        }
+    }
+    let config = Config {
+        record_bytes: BLOCK_BYTES,
+        output_bytes: 1024,
+        work: None,
+        raw_output: false,
+        pretty: false,
+        on_error: crate::args::ErrorPolicy::Fail,
+    };
+    let (resume, paused) = mpsc::channel();
+    let (flushed_tx, flushed) = mpsc::channel();
+    let evaluation = thread::spawn(move || {
+        run_workers(
+            PausedReader(Some(b"1\n"), paused),
+            &mut Flushed(Vec::new(), flushed_tx),
+            &jx::compile("$").unwrap(),
+            &mut Buffers::default(),
+            &config,
+            "-",
+            1,
+            true,
+        )
+    });
+    let first = flushed.recv_timeout(std::time::Duration::from_secs(5));
+    resume.send(()).unwrap();
+    evaluation.join().unwrap().unwrap();
+    assert_eq!(first.expect("output waited for EOF"), b"1\n");
+}
