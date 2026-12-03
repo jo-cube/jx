@@ -175,15 +175,24 @@ fn a_paused_pipe_delivers_before_eof_and_a_closed_output_exits() {
         let mut output = child.stdout.take().unwrap();
         if closed {
             drop(output);
-            input.write_all(b"1\n").unwrap();
             let (tx, rx) = mpsc::channel();
             thread::spawn(move || {
                 tx.send(child.wait()).unwrap();
             });
+            // A process spawned concurrently by another test can briefly hold a
+            // copy of the read end, so one write may still succeed. jx must exit
+            // at a later write without waiting for stdin EOF.
+            let mut status = None;
+            for _ in 0..50 {
+                let _ = input.write_all(b"1\n");
+                if let Ok(exited) = rx.recv_timeout(Duration::from_millis(100)) {
+                    status = Some(exited.unwrap());
+                    break;
+                }
+            }
             assert!(
-                rx.recv_timeout(Duration::from_secs(5))
+                status
                     .expect("closed stdout must not wait for stdin EOF")
-                    .unwrap()
                     .success()
             );
         } else {
