@@ -525,6 +525,7 @@ fn help_describes_limits_exit_policy_and_rejects_retired_options() {
         "--max-work",
         "--version",
         "--exit-status",
+        "--unbuffered",
         "--vars OBJECT|@PATH",
         "Input:",
         "Output:",

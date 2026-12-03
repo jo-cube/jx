@@ -96,6 +96,7 @@ fn run(args: args::Args, expression: &jx::Expression) -> io::Result<u8> {
         work: args.max_work,
         raw_output: args.raw_output,
         pretty: args.pretty,
+        unbuffered: args.unbuffered,
         on_error: args.on_error,
     };
     if args.null_input {
