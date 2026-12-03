@@ -166,7 +166,7 @@ fn empty_error(offset: usize) -> Error {
     )
 }
 fn key<'e, 'i>(encoded: &'static str) -> Value<'e, 'i> {
-    Value::StringLiteral(crate::RawJson(encoded))
+    Value::StringLiteral(crate::RawJson(true, encoded))
 }
 fn groups<'e, 'i>(input: &Text<'e, 'i>, found: &regress::Match) -> Value<'e, 'i> {
     Value::array(

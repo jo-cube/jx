@@ -307,7 +307,7 @@ fn static_value(node: &crate::expression::Node) -> Option<Value<'_, 'static>> {
     use crate::expression::Kind;
     Some(match &node.kind {
         Kind::Prepared(p) => p.data.value(),
-        Kind::String(s) => Value::StringLiteral(crate::RawJson(s)),
+        Kind::String(s) => Value::StringLiteral(crate::RawJson(true, s)),
         Kind::Number(n) => Value::Number(*n),
         Kind::Boolean(v) => Value::Boolean(*v),
         Kind::Null => Value::Null,

@@ -43,18 +43,22 @@ jx -f transform.jsonata first.ndjson - second.ndjson > results.ndjson
 
 Each input JSON value is evaluated independently (NDJSON, pretty-printed multi-line
 documents, or concatenated JSON; use `-s` to slurp all values into one array, `-r`
-for raw strings, `-p` for pretty output, and `--vars`/`--vars-file` for `$vars`).
+for raw strings, `--pretty` for pretty output, `--vars OBJECT` or `--vars @PATH`
+for `$vars`, and `-e` for status from the last result).
 Missing produces no output; sequences produce one value per item; arrays remain one
 JSON value. `[items.id]` builds one array from a path.
+The CLI uses an ordered worker pool for larger streams by default. `--threads N`
+sets the worker count; `--threads 1` runs sequentially. Small inputs stay sequential
+with the default `auto`; `-n`, `-s`, and `--check` ignore the thread setting.
 The [CLI guide](docs/cli.md) covers quoting, result shape, limits and errors.
 
 ## Embed in Rust
 
-Use the `v0.3.0` Git tag once it is published:
+Use the `v0.4.0` Git tag once it is published:
 
 ```toml
 [dependencies]
-jx = { git = "https://github.com/jo-cube/jx.git", tag = "v0.3.0" }
+jx = { git = "https://github.com/jo-cube/jx.git", tag = "v0.4.0" }
 ```
 
 The library requires Rust **1.98.1** or newer; its API is pre-1.0. Compiled expressions

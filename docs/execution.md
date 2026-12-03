@@ -11,6 +11,10 @@ ownership. Offsets retain no input bytes, lexical environment or result graph.
 A workspace may be reused after an evaluation returns; results borrow input/code,
 not its capture frame. Use separate workspaces concurrently.
 
+The CLI shares one expression across its ordered workers, each with a separate
+workspace. Thread counts and sequential modes are described in the
+[CLI guide](cli.md#options-and-limits).
+
 General functions, closures, partials, callbacks, dynamic code, correlated paths,
 constructors and folds execute the same compiled programs. Scalar layouts and
 fused complete filter/map regions are physical strategies of that IR. General

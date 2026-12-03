@@ -7,12 +7,18 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Default)]
 pub(crate) struct Schema {
-    pub nodes: Vec<Node>,
+    pub nodes: Box<[Node]>,
+    lookup: Box<[KeyLookup]>,
 }
 #[derive(Debug)]
 pub(crate) struct Node {
     pub children: Box<[(Box<str>, usize)]>,
     pub end: usize,
+}
+#[derive(Debug, Default)]
+struct KeyLookup {
+    entries: Box<[(usize, u64, usize)]>,
+    lengths: u64,
 }
 #[derive(Default)]
 struct Builder {
@@ -24,7 +30,7 @@ pub(crate) struct Span {
     pub end: usize,
 }
 impl Schema {
-    fn build(paths: Vec<Vec<String>>) -> Self {
+    pub(super) fn build(paths: Vec<Vec<String>>) -> Self {
         let mut root = Builder::default();
         for path in paths {
             let mut at = &mut root;
@@ -32,17 +38,31 @@ impl Schema {
                 at = at.children.entry(name).or_default();
             }
         }
-        fn flatten(b: Builder, nodes: &mut Vec<Node>) -> usize {
+        fn flatten(b: Builder, nodes: &mut Vec<Node>, lookup: &mut Vec<KeyLookup>) -> usize {
             let id = nodes.len();
             nodes.push(Node {
                 children: Box::new([]),
                 end: 0,
             });
-            let children = b
+            lookup.push(KeyLookup::default());
+            let children: Box<[(Box<str>, usize)]> = b
                 .children
                 .into_iter()
-                .map(|(name, child)| (name.into_boxed_str(), flatten(child, nodes)))
+                .map(|(name, child)| (name.into_boxed_str(), flatten(child, nodes, lookup)))
                 .collect();
+            let mut entries = children
+                .iter()
+                .enumerate()
+                .map(|(i, (name, _))| (name.len(), key_prefix(name), i))
+                .collect::<Vec<_>>();
+            entries.sort_unstable();
+            let lengths = children
+                .iter()
+                .fold(0, |mask, (name, _)| mask | (1 << name.len().min(63)));
+            lookup[id] = KeyLookup {
+                entries: entries.into_boxed_slice(),
+                lengths,
+            };
             nodes[id] = Node {
                 children,
                 end: nodes.len(),
@@ -50,18 +70,38 @@ impl Schema {
             id
         }
         let mut nodes = Vec::new();
-        flatten(root, &mut nodes);
-        Self { nodes }
+        let mut lookup = Vec::new();
+        flatten(root, &mut nodes, &mut lookup);
+        Self {
+            nodes: nodes.into_boxed_slice(),
+            lookup: lookup.into_boxed_slice(),
+        }
     }
     pub fn child(&self, id: usize, name: &str) -> Option<usize> {
-        let children = &self.nodes[id].children;
+        let node = &self.nodes[id];
+        let children = &node.children;
         if let [(key, child)] = children.as_ref() {
             return (key.as_ref() == name).then_some(*child);
         }
-        children
-            .binary_search_by(|(key, _)| key.as_ref().cmp(name))
-            .ok()
-            .map(|i| children[i].1)
+        let lookup = &self.lookup[id];
+        if lookup.lengths & (1 << name.len().min(63)) == 0 {
+            return None;
+        }
+        let signature = (name.len(), key_prefix(name));
+        let matched = |&(len, prefix, i): &(usize, u64, usize)| {
+            let (key, child) = &children[i];
+            ((len, prefix) == signature && key.as_ref() == name).then_some(*child)
+        };
+        if lookup.entries.len() <= 4 {
+            return lookup.entries.iter().find_map(matched);
+        }
+        let start = lookup
+            .entries
+            .partition_point(|&(len, prefix, _)| (len, prefix) < signature);
+        lookup.entries[start..]
+            .iter()
+            .take_while(|&&(len, prefix, _)| (len, prefix) == signature)
+            .find_map(matched)
     }
     pub fn encoded_child(&self, id: usize, name: &str, decoded: &mut String) -> Option<usize> {
         if !name.as_bytes().contains(&b'\\') {
@@ -88,6 +128,25 @@ impl Schema {
     }
     pub fn has_fields(&self) -> bool {
         self.nodes.len() > 1
+    }
+}
+
+fn key_prefix(name: &str) -> u64 {
+    let bytes = name.as_bytes();
+    match bytes.len() {
+        0 => 0,
+        1 => u64::from(bytes[0]),
+        2..=3 => {
+            u64::from(u16::from_le_bytes(bytes[..2].try_into().unwrap()))
+                | (u64::from(bytes[bytes.len() - 1]) << ((bytes.len() - 1) * 8))
+        }
+        4..=7 => {
+            u64::from(u32::from_le_bytes(bytes[..4].try_into().unwrap()))
+                | (u64::from(u32::from_le_bytes(
+                    bytes[bytes.len() - 4..].try_into().unwrap(),
+                )) << ((bytes.len() - 4) * 8))
+        }
+        _ => u64::from_le_bytes(bytes[..8].try_into().unwrap()),
     }
 }
 
@@ -462,9 +521,17 @@ impl Demands {
                     self.collect(body, root.clone(), focus.clone(), &[], &ports)
                 }
                 Operation::Path(path) => {
-                    self.collect(&path.body, root.clone(), None, &[], &ports);
+                    // Rows are the source itself or its elements. An object
+                    // source's row demands are its own; an array source's
+                    // demands stay schema hints that its rows re-acquire.
+                    let rows = if self.local {
+                        None
+                    } else {
+                        ports[path.source].origin.clone()
+                    };
+                    self.collect(&path.body, root.clone(), rows.clone(), &[], &ports);
                     for p in &path.predicates {
-                        self.collect(p, root.clone(), None, &[], &ports);
+                        self.collect(p, root.clone(), rows.clone(), &[], &ports);
                     }
                     None
                 }
@@ -955,11 +1022,11 @@ impl InputTemplate {
     ) -> Prepared<'i, 's> {
         workspace.resize(self.schema.nodes.len());
         crate::json::capture_schema_validated(raw, &self.schema, workspace.slots());
-        self.document(raw.as_str(), workspace)
+        self.document(raw, workspace)
     }
     pub(crate) fn document<'i, 's>(
         &'s self,
-        text: &'i str,
+        text: RawJson<'i>,
         workspace: &'s Workspace,
     ) -> Prepared<'i, 's> {
         Prepared {
@@ -1041,7 +1108,7 @@ impl Acquisition {
 }
 #[derive(Debug)]
 pub struct Prepared<'i, 's> {
-    pub(crate) text: &'i str,
+    pub(crate) text: RawJson<'i>,
     pub(crate) schema: &'s Schema,
     pub(crate) spans: &'s [Span],
     pub(crate) bindings: &'s [super::bindings::Bound],
@@ -1053,7 +1120,8 @@ impl<'i> Prepared<'i, '_> {
     }
     pub(crate) fn at(&self, id: usize) -> Option<RawJson<'i>> {
         let span = self.spans[id];
-        (span.end > span.start).then(|| RawJson(&self.text[span.start..span.end]))
+        (span.end > span.start)
+            .then(|| RawJson(self.text.0, &self.text.as_str()[span.start..span.end]))
     }
 }
 
@@ -1063,7 +1131,7 @@ impl<'i> Prepared<'i, '_> {
 pub(super) enum Snapshot<'i> {
     Raw(Option<RawJson<'i>>),
     Captured {
-        text: &'i str,
+        text: RawJson<'i>,
         schema: Arc<Schema>,
         spans: Box<[Span]>,
         bindings: Arc<[super::bindings::Bound]>,
@@ -1078,7 +1146,7 @@ impl<'i> Snapshot<'i> {
                 spans,
                 bindings,
             } => Some(Prepared {
-                text,
+                text: *text,
                 schema,
                 spans,
                 bindings,

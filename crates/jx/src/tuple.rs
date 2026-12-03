@@ -49,7 +49,7 @@ impl<'e, 'i> Row<'e, 'i> {
     fn object(&self) -> Result<Value<'e, 'i>, Error> {
         let mut members = Vec::with_capacity(self.bindings.len() + 1);
         members.push((
-            Value::StringLiteral(crate::RawJson("\"@\"")),
+            Value::StringLiteral(crate::RawJson(true, "\"@\"")),
             self.value.clone(),
         ));
         members.extend(

@@ -138,7 +138,7 @@ impl Program {
                     Literal::Null => Cell::Value(Value::Null),
                     Literal::Number(n) => Cell::Value(Value::Number(*n)),
                     Literal::Boolean(b) => Cell::Value(Value::Boolean(*b)),
-                    Literal::String(s) => Cell::Value(Value::StringLiteral(RawJson(s))),
+                    Literal::String(s) => Cell::Value(Value::StringLiteral(RawJson(true, s))),
                     Literal::Data(d) => {
                         if matches!(&***d, Data::Missing) {
                             Cell::Missing

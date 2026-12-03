@@ -35,7 +35,8 @@ struct Indexed<'i> {
 impl<'i> Indexed<'i> {
     fn at(&self, id: usize) -> Option<RawJson<'i>> {
         let span = self.spans[id];
-        (span.end > span.start).then(|| RawJson(&self.raw.as_str()[span.start..span.end]))
+        (span.end > span.start)
+            .then(|| RawJson(self.raw.0, &self.raw.as_str()[span.start..span.end]))
     }
 }
 impl<'i> BorrowedInput<'i> {
@@ -343,7 +344,7 @@ impl<'i> Input<'_, 'i, '_> {
                         return Ok(());
                     }
                     let row = acquisition::Prepared {
-                        text: raw.as_str(),
+                        text: *raw,
                         schema,
                         spans,
                         bindings: &[],
@@ -436,7 +437,7 @@ impl<'i> Input<'_, 'i, '_> {
                 }
                 crate::json::capture_schema_validated(raw, schema, spans);
                 let row = acquisition::Prepared {
-                    text: raw.as_str(),
+                    text: raw,
                     schema,
                     spans,
                     bindings: &[],
@@ -482,7 +483,7 @@ impl<'i> Input<'_, 'i, '_> {
             };
             crate::json::schema_ranges_each(raw, ranges, schema, spans, |spans, index| {
                 let row = acquisition::Prepared {
-                    text: raw.as_str(),
+                    text: raw,
                     schema,
                     spans,
                     bindings: &[],

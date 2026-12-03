@@ -202,7 +202,7 @@ impl PreparedProgram {
     pub(crate) fn new(args: &[Node]) -> Option<std::sync::Arc<Self>> {
         let node = args.first()?;
         let value = match &node.kind {
-            Kind::String(s) => Value::StringLiteral(crate::RawJson(s)),
+            Kind::String(s) => Value::StringLiteral(crate::RawJson(true, s)),
             Kind::Prepared(p) if matches!(*p.data, crate::constant::Data::String(_)) => {
                 p.data.value()
             }

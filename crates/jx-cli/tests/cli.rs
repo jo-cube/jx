@@ -503,7 +503,7 @@ fn expression_file_failures_keep_usage_exit_and_empty_stdout() {
     std::fs::write(&path, b"1+\xff").unwrap();
     let invalid_utf8 = run(&["-f", path.to_str().unwrap()], b"null\n");
     std::fs::write(&path, "1+\n").unwrap();
-    let invalid_expression = run(&["--expression-file", path.to_str().unwrap()], b"null\n");
+    let invalid_expression = run(&["--from-file", path.to_str().unwrap()], b"null\n");
     std::fs::remove_file(&path).unwrap();
     let missing_file = run(&["-f", path.to_str().unwrap()], b"null\n");
     for output in [invalid_utf8, invalid_expression, missing_file] {
@@ -519,12 +519,18 @@ fn help_describes_limits_exit_policy_and_rejects_retired_options() {
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     for option in [
-        "--expression-file",
+        "--from-file",
         "--max-record-bytes",
         "--max-output-bytes",
         "--max-work",
         "--version",
-        "Exit codes:",
+        "--exit-status",
+        "--vars OBJECT|@PATH",
+        "Input:",
+        "Output:",
+        "Errors and limits:",
+        "Exit:",
+        "With -e: 1 last result false/null, 4 no result, 5 error.",
     ] {
         assert!(help.contains(option), "{option}");
     }
@@ -616,7 +622,7 @@ fn slurp_null_input_raw_and_pretty_output() {
     assert!(raw.status.success());
     assert_eq!(raw.stdout, b"hello\nworld\n42\n");
 
-    let pretty = run(&["-p", "$"], br#"{"a":[1,{}],"empty":[]}"#);
+    let pretty = run(&["--pretty", "$"], br#"{"a":[1,{}],"empty":[]}"#);
     assert!(pretty.status.success());
     assert_eq!(
         pretty.stdout,
@@ -625,7 +631,7 @@ fn slurp_null_input_raw_and_pretty_output() {
 }
 
 #[test]
-fn vars_vars_file_check_and_on_error_skip() {
+fn vars_inline_and_from_file_check_and_on_error_skip() {
     let output = run(
         &["--vars", r#"{"scale":3}"#, "n * $vars.scale"],
         b"{\"n\":4}\n",
@@ -637,8 +643,8 @@ fn vars_vars_file_check_and_on_error_skip() {
     std::fs::write(&vars_path, r#"{"tag":"prod"}"#).unwrap();
     let from_file = run(
         &[
-            "--vars-file",
-            vars_path.to_str().unwrap(),
+            "--vars",
+            &format!("@{}", vars_path.display()),
             "-rn",
             "$vars.tag",
         ],
@@ -647,8 +653,8 @@ fn vars_vars_file_check_and_on_error_skip() {
     let check_ok = run(
         &[
             "--check",
-            "--vars-file",
-            vars_path.to_str().unwrap(),
+            "--vars",
+            &format!("@{}", vars_path.display()),
             "$vars.tag",
         ],
         b"{bad json is never read}",
@@ -661,7 +667,7 @@ fn vars_vars_file_check_and_on_error_skip() {
 
     assert_eq!(run(&["--vars", "[]", "$"], b"{}").status.code(), Some(2));
     assert_eq!(
-        run(&["--vars", "{}", "--vars-file", "x", "$"], b"{}")
+        run(&["--vars", "{}", "--vars", "{}", "$"], b"{}")
             .status
             .code(),
         Some(2)
@@ -676,4 +682,321 @@ fn vars_vars_file_check_and_on_error_skip() {
     assert_eq!(skipped.stdout, b"2\n3\n");
     let stderr = String::from_utf8(skipped.stderr).unwrap();
     assert!(stderr.contains("line 2:") && stderr.contains("line 3:"));
+}
+
+#[test]
+fn gnu_options_follow_files_and_terminator_keeps_dash_names() {
+    let root = std::env::temp_dir().join(format!("jx-grammar-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let data = root.join("-data.json");
+    let source = root.join("program.jsonata");
+    std::fs::write(&data, r#"{"name":"Ada"}"#).unwrap();
+    std::fs::write(&source, "name").unwrap();
+    let output = run(&["name", data.to_str().unwrap(), "-r"], b"");
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"Ada\n");
+    // -f applies to every positional even when it follows an input file.
+    let output = run(
+        &[data.to_str().unwrap(), "-f", source.to_str().unwrap(), "-r"],
+        b"",
+    );
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"Ada\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_jx"))
+        .current_dir(&root)
+        .args(["name", "-r", "--", "-data.json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"Ada\n");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn valued_options_accept_equals_and_short_values_attach() {
+    let root = std::env::temp_dir().join(format!("jx-equals-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let source = root.join("program.jsonata");
+    let vars = root.join("vars.json");
+    std::fs::write(&source, "$vars.name").unwrap();
+    std::fs::write(&vars, r#"{"name":"Ada"}"#).unwrap();
+    for program in [
+        format!("--from-file={}", source.display()),
+        format!("-f{}", source.display()),
+    ] {
+        let output = run(
+            &[
+                &program,
+                "--vars={\"name\":\"Ada\"}",
+                "--on-error=fail",
+                "--max-record-bytes=1024",
+                "--max-output-bytes=1024",
+                "--max-work=10000",
+                "-rn",
+            ],
+            b"",
+        );
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert_eq!(output.stdout, b"Ada\n");
+    }
+    let output = run(
+        &[&format!("--vars=@{}", vars.display()), "-nr", "$vars.name"],
+        b"",
+    );
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"Ada\n");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn option_errors_name_unknown_options_and_missing_values() {
+    for args in [&["$", "--unknown"][..], &["$", "-z"][..], &["$", "-é"][..]] {
+        let output = run(args, b"");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("unknown option:"));
+    }
+    for flag in [
+        "-f",
+        "--from-file",
+        "--vars",
+        "--on-error",
+        "--max-record-bytes",
+        "--max-output-bytes",
+        "--max-work",
+    ] {
+        let output = run(&["$", flag], b"");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("requires a value"),
+            "{flag}"
+        );
+    }
+    let output = run(&["--pretty=true", "$"], b"");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("does not take a value"));
+}
+
+#[test]
+fn vars_file_errors_include_the_path_and_usage_status() {
+    let path = std::env::temp_dir().join(format!("jx-vars-errors-{}.json", std::process::id()));
+    let argument = format!("@{}", path.display());
+    for (contents, expected) in [
+        (&b"\xff"[..], "UTF-8"),
+        (&b"{bad}"[..], "valid JSON object"),
+        (&b"[]"[..], "must be a JSON object"),
+    ] {
+        std::fs::write(&path, contents).unwrap();
+        let output = run(&["--check", "--vars", &argument, "$vars"], b"");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(path.to_str().unwrap()), "{error}");
+        assert!(error.contains(expected), "{error}");
+    }
+    std::fs::remove_file(&path).unwrap();
+    let output = run(&["--vars", &argument, "$vars"], b"");
+    assert_eq!(output.status.code(), Some(2));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains(path.to_str().unwrap()) && error.contains("cannot read"),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn attached_paths_preserve_native_filename_bytes() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let root = std::env::temp_dir().join(format!("jx-native-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let source = root.join(OsString::from_vec(if cfg!(target_os = "macos") {
+        "program-é.jsonata".as_bytes().to_vec()
+    } else {
+        b"program-\xff.jsonata".to_vec()
+    }));
+    let vars = root.join(OsString::from_vec(if cfg!(target_os = "macos") {
+        "vars-é.json".as_bytes().to_vec()
+    } else {
+        b"vars-\xff.json".to_vec()
+    }));
+    std::fs::write(&source, "$vars.name").unwrap();
+    std::fs::write(&vars, r#"{"name":"Ada"}"#).unwrap();
+    for prefix in ["-f", "--from-file="] {
+        let mut program = OsString::from(prefix);
+        program.push(&source);
+        let mut binding = OsString::from("--vars=@");
+        binding.push(&vars);
+        let output = Command::new(env!("CARGO_BIN_EXE_jx"))
+            .arg(program)
+            .arg(binding)
+            .arg("-rn")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert_eq!(output.stdout, b"Ada\n");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn short_version_matches_long_version_and_works_after_positionals() {
+    for args in [
+        &["-V"][..],
+        &["--version"][..],
+        &["$", "-V"][..],
+        &["-nV"][..],
+    ] {
+        let output = run(args, b"");
+        assert!(output.status.success());
+        assert_eq!(
+            output.stdout,
+            format!("jx {}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+        );
+        assert!(output.stderr.is_empty());
+    }
+}
+
+#[test]
+fn size_suffixes_are_binary_and_reject_invalid_or_overflowed_limits() {
+    for suffix in ["KiB", "MiB", "GiB"] {
+        let output = run(
+            &[
+                "--check",
+                &format!("--max-record-bytes=1{suffix}"),
+                &format!("--max-output-bytes=1{suffix}"),
+                "$",
+            ],
+            b"",
+        );
+        assert!(output.status.success(), "{:?}", output.stderr);
+    }
+    for flag in ["--max-record-bytes", "--max-output-bytes"] {
+        for (length, status) in [(1022, 0), (1023, 1)] {
+            let input = format!("\"{}\"\n", "x".repeat(length));
+            let output = run(&[flag, "1KiB", "$"], input.as_bytes());
+            assert_eq!(
+                output.status.code(),
+                Some(status),
+                "{flag}: {:?}",
+                output.stderr
+            );
+        }
+        for invalid in [
+            "1KB".to_owned(),
+            "1kib".to_owned(),
+            "0MiB".to_owned(),
+            format!("{}GiB", usize::MAX),
+        ] {
+            let output = run(&[flag, &invalid, "$"], b"");
+            assert_eq!(output.status.code(), Some(2));
+            assert!(String::from_utf8_lossy(&output.stderr).contains(flag));
+        }
+    }
+    assert_eq!(run(&["--max-work=1KiB", "$"], b"").status.code(), Some(2));
+}
+
+#[test]
+fn exit_status_tracks_the_last_written_result() {
+    for (source, input, status) in [
+        ("$", &b"true\n"[..], 0),
+        ("$", &b"false\n"[..], 1),
+        ("$", &b"null\n"[..], 1),
+        ("$", &b"0\n\"\"\n[]\n{}\n"[..], 0),
+        ("$", &b"true\nfalse\n"[..], 1),
+        ("$", &b"false\ntrue\n"[..], 0),
+        ("$", &b""[..], 4),
+        ("missing", &b"{}\n"[..], 4),
+        // A later missing result leaves the previous written item as the last.
+        ("a", &b"{\"a\":false}\n{}\n"[..], 1),
+        ("a", &b"{\"a\":true}\n{}\n"[..], 0),
+        ("$", &b"1\n[0,]\n"[..], 5),
+        ("a+1", &b"{\"a\":null}\n"[..], 5),
+        ("[function(){1}]", &b"null\n"[..], 5),
+        ("a[", &b""[..], 2),
+    ] {
+        let output = run(&[source, "--exit-status"], input);
+        assert_eq!(
+            output.status.code(),
+            Some(status),
+            "{source}: {:?}",
+            output.stderr
+        );
+    }
+    for source in ["'false'", "'null'", "''"] {
+        assert_eq!(run(&["-ern", source], b"").status.code(), Some(0));
+    }
+    assert_eq!(run(&["-en", "false"], b"").status.code(), Some(1));
+    assert_eq!(run(&["-en", "missing"], b"").status.code(), Some(4));
+    assert_eq!(
+        run(&["-e", "--max-output-bytes=1", "$"], b"null")
+            .status
+            .code(),
+        Some(5)
+    );
+    assert_eq!(run(&["-e", "--check", "false"], b"").status.code(), Some(0));
+    assert_eq!(run(&["-e", "--vars=[]", "$"], b"").status.code(), Some(2));
+    assert_eq!(run(&["-e", "--unknown"], b"").status.code(), Some(2));
+}
+
+#[test]
+fn exit_status_uses_the_last_sequence_item_and_slurped_result() {
+    for (input, expected, status) in [
+        (
+            &b"{\"a\":[{\"b\":true},{\"b\":false}]}"[..],
+            &b"true\nfalse\n"[..],
+            1,
+        ),
+        (
+            &b"{\"a\":[{\"b\":false},{\"b\":true}]}"[..],
+            &b"false\ntrue\n"[..],
+            0,
+        ),
+        (
+            &b"{\"a\":[{\"b\":true},{\"b\":null}]}"[..],
+            &b"true\nnull\n"[..],
+            1,
+        ),
+        (&b"{\"a\":[]}"[..], &b""[..], 4),
+    ] {
+        for flags in ["-e", "-es"] {
+            let output = run(&[flags, "a.b"], input);
+            assert_eq!(
+                output.status.code(),
+                Some(status),
+                "{flags}: {:?}",
+                output.stderr
+            );
+            assert_eq!(output.stdout, expected);
+        }
+    }
+    assert_eq!(run(&["-es", "$"], b"").status.code(), Some(0));
+    assert_eq!(run(&["-es", "$count($)>0"], b"").status.code(), Some(1));
+    assert_eq!(run(&["-es", "$count($)>0"], b"1\n2").status.code(), Some(0));
+    assert_eq!(run(&["-es", "$"], b"[0,]").status.code(), Some(5));
+}
+
+#[test]
+fn exit_status_preserves_skip_success_and_broken_pipe() {
+    for flags in ["-e", "-es"] {
+        let output = run(&[flags, "--on-error=skip", "false"], b"[0,]\n1\n");
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.stdout, b"false\n");
+        assert!(!output.stderr.is_empty());
+    }
+    assert_eq!(
+        run(&["-e", "--on-error=skip", "$"], b"[0,]\n")
+            .status
+            .code(),
+        Some(4)
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_jx"))
+        .args(["-en", "[1..100000].$"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
 }

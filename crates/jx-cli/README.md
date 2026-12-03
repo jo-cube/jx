@@ -13,7 +13,8 @@ Windows, with adjacent `.sha256` checksums.
 
 ```sh
 printf '%s\n' '{"customer":{"id":42}}' | jx 'customer.id'
-jx -f transform.jsonata records.ndjson
+jx -f transform.jsonata --vars @policy.json --pretty records.ndjson
+if jx -e 'status = "paid"' order.json >/dev/null; then ship; fi
 ```
 
 Missing emits no line, sequences emit one line per item, and arrays remain one value.

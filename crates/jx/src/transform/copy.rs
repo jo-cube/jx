@@ -36,7 +36,7 @@ fn scalar<'e, 'i>(value: Value<'e, 'i>) -> Value<'e, 'i> {
         Value::Number(n) if n.is_nan() => Value::Null,
         Value::Number(n) => Value::Number(crate::convert::rounded_number(n)),
         Value::Undefined => Value::Null,
-        Value::Function(_) => Value::StringLiteral(crate::RawJson(r#""""#)),
+        Value::Function(_) => Value::StringLiteral(crate::RawJson(true, r#""""#)),
         _ => value,
     }
 }
