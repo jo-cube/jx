@@ -54,11 +54,11 @@ The [CLI guide](docs/cli.md) covers quoting, result shape, limits and errors.
 
 ## Embed in Rust
 
-Use the `v0.3.0` Git tag once it is published:
+Use the `v0.4.0` Git tag once it is published:
 
 ```toml
 [dependencies]
-jx = { git = "https://github.com/jo-cube/jx.git", tag = "v0.3.0" }
+jx = { git = "https://github.com/jo-cube/jx.git", tag = "v0.4.0" }
 ```
 
 The library requires Rust **1.98.1** or newer; its API is pre-1.0. Compiled expressions
